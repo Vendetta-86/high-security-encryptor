@@ -11,6 +11,7 @@ from high_security_encryptor.hse2_gui_tab import (
     HEADER_BACKUP_RECOVERY_WARNING,
     HSE2ExperimentalTab,
     HSE2GuiTabState,
+    build_archive_format_guidance,
     build_hse2_command_from_tab_state,
     dpapi_warning_for_state,
     estimate_v4_container_size,
@@ -28,6 +29,17 @@ from high_security_encryptor.hse2_gui_tab import (
 
 
 class HSE2GuiTabTests(unittest.TestCase):
+    def test_archive_format_guidance_explains_v2_and_v3_memory_tradeoff(self) -> None:
+        v2_guidance = build_archive_format_guidance("2")
+        v3_guidance = build_archive_format_guidance("3")
+
+        self.assertIn("兼容性默认格式", v2_guidance)
+        self.assertIn("内存用量", v2_guidance)
+        self.assertIn("流式处理", v3_guidance)
+        self.assertIn("不代表固定内存上限", v3_guidance)
+        with self.assertRaises(ValueError):
+            build_archive_format_guidance("4")
+
     def test_v5_password_update_exposes_correct_fields_and_command(self) -> None:
         state = HSE2GuiTabState(
             action="v5-password-update", input_path="archive.hse2", output_path="updated.hse2",

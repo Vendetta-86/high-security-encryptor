@@ -284,6 +284,22 @@ def hse2_gui_action_help_text(action: str) -> str:
     )
 
 
+def build_archive_format_guidance(format_version: str) -> str:
+    """Explain the v2/v3 memory tradeoff without promising a universal bound."""
+
+    if format_version == "2":
+        return (
+            "格式提示：v2 是兼容性默认格式；当前实现会把归档数据块保留在内存中，"
+            "大文件可能显著增加内存用量。若处理较大数据且目标设备支持，可考虑 v3。"
+        )
+    if format_version == "3":
+        return (
+            "格式提示：v3 按数据块流式处理，减少整份归档驻留内存的需要；"
+            "它不代表固定内存上限。先保留副本并确认读取端支持 v3。"
+        )
+    raise ValueError("容器格式版本必须是 2 或 3。")
+
+
 def visible_hse2_gui_field_keys(action: str) -> frozenset[str]:
     """Return the GUI field keys that should be visible for one HSE2 action."""
 
@@ -408,6 +424,7 @@ class HSE2ExperimentalTab(ttk.Frame):
         self.output_path.trace_add("write", lambda *_args: self._update_v4_capacity_summary())
         self.action_label.trace_add("write", self._on_action_label_changed)
         self.action.trace_add("write", self._on_action_changed)
+        self.archive_format_version.trace_add("write", lambda *_args: self._refresh_action_help())
         self.new_kdf_profile.trace_add("write", lambda *_args: self._apply_action_visibility())
         self.new_password_file.trace_add("write", lambda *_args: self._apply_action_visibility())
         self.password_file.trace_add("write", lambda *_args: self._apply_action_visibility())
@@ -705,8 +722,15 @@ class HSE2ExperimentalTab(ttk.Frame):
         display_label = hse2_gui_action_display_label(self.action.get())
         if self.action_label.get() != display_label:
             self.action_label.set(display_label)
-        self.action_help.set(hse2_gui_action_help_text(self.action.get()))
+        self._refresh_action_help()
         self._apply_action_visibility()
+
+    def _refresh_action_help(self) -> None:
+        action = hse2_gui_action_key_from_display(self.action.get())
+        help_text = hse2_gui_action_help_text(action)
+        if action == "archive-create":
+            help_text = f"{help_text}\n{build_archive_format_guidance(self.archive_format_version.get())}"
+        self.action_help.set(help_text)
 
     def _apply_action_visibility(self) -> None:
         action = hse2_gui_action_key_from_display(self.action.get())

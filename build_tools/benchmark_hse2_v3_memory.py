@@ -1,4 +1,4 @@
-"""Compare HSE2 v3 peak memory for small and large payloads on Windows."""
+"""Compare HSE2 v2-v5 memory, runtime, artifact size, and sampled workspace use on Windows."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import tracemalloc
 
 
@@ -61,19 +62,67 @@ def _write_payload(path: Path, size_bytes: int) -> None:
             remaining -= len(part)
 
 
-def _worker(operation: str, source: Path, archive: Path, output_dir: Path, keyfile: Path) -> dict[str, int]:
+def _workspace_bytes(root: Path) -> int:
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_file():
+            try:
+                total += path.stat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def _worker(
+    operation: str, source: Path, archive: Path, output_dir: Path, keyfile: Path, format_version: int,
+) -> dict[str, int]:
     from high_security_encryptor.hse2_create_cli import main as create_main
     from high_security_encryptor.hse2_open_cli import main as open_main
 
+    tracemalloc.start()
+    if format_version in (4, 5):
+        view_files = (
+            [(source.name, source)],
+            [(source.name, source)],
+        )
+        if operation == "create" and format_version == 4:
+            from high_security_encryptor.hse2.container_v4_records import V4_RECORD_PAYLOAD_SIZE
+            from high_security_encryptor.hse2.container_v4_workflows import create_v4_archive
+
+            records_per_view = (source.stat().st_size + V4_RECORD_PAYLOAD_SIZE - 1) // V4_RECORD_PAYLOAD_SIZE
+            create_v4_archive(
+                output_path=archive,
+                view_passwords=("benchmark-primary", "benchmark-secondary"),
+                view_files=view_files,
+                capacity_records=max(2, records_per_view * 2),
+            )
+        elif operation == "create":
+            from high_security_encryptor.hse2.container_v5_workflows import create_v5_archive
+
+            create_v5_archive(
+                output_path=archive,
+                view_passwords=("benchmark-primary", "benchmark-secondary"),
+                view_files=view_files,
+            )
+        elif format_version == 4:
+            from high_security_encryptor.hse2.container_v4_workflows import restore_v4_archive
+
+            restore_v4_archive(input_path=archive, password="benchmark-primary", output_dir=output_dir)  # pragma: allowlist secret
+        else:
+            from high_security_encryptor.hse2.container_v5_workflows import restore_v5_archive
+
+            restore_v5_archive(input_path=archive, password="benchmark-primary", output_dir=output_dir)  # pragma: allowlist secret
+        _current_bytes, peak_python_bytes = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+        return {"peak_python_bytes": peak_python_bytes, "peak_working_set_bytes": _peak_working_set(os.getpid())}
     if operation == "create":
         call = create_main
         args = ["--root", str(source), "--output", str(archive), "--keyfile", str(keyfile),
-                "--chunk-size", "1048576", "--format-version", "3", "--compact"]
+                "--chunk-size", "1048576", "--format-version", str(format_version), "--compact"]
     else:
         call = open_main
         args = ["--input", str(archive), "--output-dir", str(output_dir), "--keyfile", str(keyfile), "--compact"]
 
-    tracemalloc.start()
     stdout = io.StringIO()
     stderr = io.StringIO()
     with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -85,20 +134,45 @@ def _worker(operation: str, source: Path, archive: Path, output_dir: Path, keyfi
     return {"peak_python_bytes": peak_python_bytes, "peak_working_set_bytes": _peak_working_set(os.getpid())}
 
 
-def _measure(operation: str, source: Path, archive: Path, output_dir: Path, keyfile: Path) -> dict[str, int]:
+def _measure(
+    operation: str, source: Path, archive: Path, output_dir: Path, keyfile: Path, format_version: int,
+) -> dict[str, int]:
     command = [sys.executable, str(Path(__file__).resolve()), "--worker", operation,
                "--source", str(source), "--archive", str(archive),
-               "--output-dir", str(output_dir), "--keyfile", str(keyfile)]
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
-    if completed.returncode:
-        raise RuntimeError(f"{operation} worker failed: {completed.stderr.strip() or completed.stdout.strip()}")
-    result = json.loads(completed.stdout)
+               "--output-dir", str(output_dir), "--keyfile", str(keyfile),
+               "--format-version", str(format_version)]
+    started = time.perf_counter()
+    workspace_baseline_bytes = _workspace_bytes(source.parent)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    sampled_peak_workspace_bytes = 0
+    while process.poll() is None:
+        workspace_growth = _workspace_bytes(source.parent) - workspace_baseline_bytes
+        sampled_peak_workspace_bytes = max(sampled_peak_workspace_bytes, workspace_growth)
+        time.sleep(0.02)
+    stdout, stderr = process.communicate()
+    sampled_peak_workspace_bytes = max(
+        sampled_peak_workspace_bytes,
+        _workspace_bytes(source.parent) - workspace_baseline_bytes,
+    )
+    elapsed_seconds = time.perf_counter() - started
+    if process.returncode:
+        raise RuntimeError(f"{operation} worker failed: {stderr.strip() or stdout.strip()}")
+    result = json.loads(stdout)
     size_mib = source.stat().st_size // (1024 * 1024)
-    print(json.dumps({
-        "operation": f"{operation}-{size_mib}MiB",
+    measured = {
+        "format_version": format_version,
+        "operation": f"v{format_version}-{operation}-{size_mib}MiB",
+        "elapsed_seconds": round(elapsed_seconds, 3),
+        "sampled_peak_workspace_bytes": sampled_peak_workspace_bytes,
         "peak_python_heap_mib": round(result["peak_python_bytes"] / (1024 * 1024), 2),
         "peak_working_set_mib": round(result["peak_working_set_bytes"] / (1024 * 1024), 2),
-    }, sort_keys=True))
+    }
+    if operation == "create":
+        measured["archive_size_bytes"] = archive.stat().st_size
+    else:
+        measured["restored_size_bytes"] = sum(path.stat().st_size for path in output_dir.rglob("*") if path.is_file())
+    print(json.dumps(measured, sort_keys=True))
+    result["elapsed_milliseconds"] = int(elapsed_seconds * 1000)
     return result
 
 
@@ -111,9 +185,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument("--archive", type=Path, required=True)
         parser.add_argument("--output-dir", type=Path, required=True)
         parser.add_argument("--keyfile", type=Path, required=True)
+        parser.add_argument("--format-version", type=int, choices=(2, 3, 4, 5), required=True)
         args = parser.parse_args(args_list)
         try:
-            print(json.dumps(_worker(args.worker, args.source, args.archive, args.output_dir, args.keyfile)))
+            print(json.dumps(_worker(
+                args.worker, args.source, args.archive, args.output_dir, args.keyfile, args.format_version,
+            )))
             return 0
         except Exception as exc:
             print(str(exc), file=sys.stderr)
@@ -123,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--small-mib", type=int, default=8)
     parser.add_argument("--large-mib", type=int, default=128)
     parser.add_argument("--max-growth-mib", type=float, default=32.0)
+    parser.add_argument("--format-versions", type=int, nargs="+", choices=(2, 3, 4, 5), default=(3,))
+    parser.add_argument("--report-only", action="store_true", help="Measure all requested formats without enforcing the memory-growth budget.")
     args = parser.parse_args(args_list)
     if os.name != "nt":
         parser.error("this benchmark measures Windows working set and must run on Windows")
@@ -133,32 +212,43 @@ def main(argv: list[str] | None = None) -> int:
         base = Path(temp_dir)
         keyfile = base / "benchmark.key"
         keyfile.write_bytes(b"HSE2-MEMORY-BENCHMARK-KEY-000000")
-        measurements: dict[str, dict[str, dict[str, int]]] = {}
-        for size_mib in (args.small_mib, args.large_mib):
-            source = base / f"payload-{size_mib}MiB.bin"
-            archive = base / f"archive-{size_mib}MiB.hse2"
-            output_dir = base / f"opened-{size_mib}MiB"
-            _write_payload(source, size_mib * 1024 * 1024)
-            measurements[str(size_mib)] = {
-                operation: _measure(operation, source, archive, output_dir, keyfile)
-                for operation in ("create", "open")
-            }
+        measurements: dict[str, dict[str, dict[str, dict[str, int]]]] = {}
+        for format_version in args.format_versions:
+            measurements[str(format_version)] = {}
+            for size_mib in (args.small_mib, args.large_mib):
+                source = base / f"payload-{size_mib}MiB.bin"
+                archive = base / f"archive-v{format_version}-{size_mib}MiB.hse2"
+                output_dir = base / f"opened-v{format_version}-{size_mib}MiB"
+                _write_payload(source, size_mib * 1024 * 1024)
+                measurements[str(format_version)][str(size_mib)] = {
+                    operation: _measure(operation, source, archive, output_dir, keyfile, format_version)
+                    for operation in ("create", "open")
+                }
 
-        growth: dict[str, dict[str, float]] = {}
-        for operation in ("create", "open"):
-            small = measurements[str(args.small_mib)][operation]
-            large = measurements[str(args.large_mib)][operation]
-            growth[operation] = {
-                metric: round((large[field] - small[field]) / (1024 * 1024), 2)
-                for metric, field in (("python_heap_mib", "peak_python_bytes"), ("working_set_mib", "peak_working_set_bytes"))
-            }
+        growth: dict[str, dict[str, dict[str, float]]] = {}
+        for format_version, sizes in measurements.items():
+            growth[format_version] = {}
+            for operation in ("create", "open"):
+                small = sizes[str(args.small_mib)][operation]
+                large = sizes[str(args.large_mib)][operation]
+                growth[format_version][operation] = {
+                    metric: round((large[field] - small[field]) / (1024 * 1024), 2)
+                    for metric, field in (("python_heap_mib", "peak_python_bytes"), ("working_set_mib", "peak_working_set_bytes"))
+                }
         print(json.dumps({"growth_mib": growth, "budget_mib": args.max_growth_mib}, sort_keys=True))
-        exceeded = {op: metrics for op, metrics in growth.items()
-                    if any(value > args.max_growth_mib for value in metrics.values())}
-        if exceeded:
+        exceeded = {
+            f"v{format_version}-{operation}": metrics
+            for format_version, operations in growth.items()
+            for operation, metrics in operations.items()
+            if any(value > args.max_growth_mib for value in metrics.values())
+        }
+        if exceeded and not args.report_only:
             print(f"FAIL: memory growth exceeded budget: {exceeded}", file=sys.stderr)
             return 1
-        print("PASS: Python heap and peak working-set growth stayed within budget")
+        if args.report_only:
+            print("PASS: measurements collected in report-only mode; growth is evidence, not a release gate")
+        else:
+            print("PASS: Python heap and peak working-set growth stayed within budget")
         return 0
 
 
