@@ -71,6 +71,37 @@ class GuiTests(unittest.TestCase):
 
         self.assertEqual(row, ("job-1", "快速加密", "进行中", "2/5", "report.txt"))
 
+    def test_retry_restores_only_selected_failed_quick_source_without_password(self) -> None:
+        action = Mock()
+        source = Mock()
+        password = Mock()
+        confirmation = Mock()
+        retry_button = Mock()
+        app = SimpleNamespace(
+            job_tree=SimpleNamespace(selection=lambda: ("failed-2",)),
+            _failed_quick_sources={
+                "failed-1": ("encrypt", "C:/private/first.hse"),
+                "failed-2": ("decrypt", "C:/private/second.hse"),
+            },
+            quick_action=action,
+            quick_source=source,
+            quick_password=password,
+            quick_password_confirm=confirmation,
+            retry_job_button=retry_button,
+            _select_main_tab=Mock(),
+            quick_password_entry=Mock(),
+            _append_log=Mock(),
+        )
+
+        HighSecurityEncryptorApp._prepare_quick_retry(app)
+
+        action.set.assert_called_once_with(QUICK_ACTION_LABELS["decrypt"])
+        source.set.assert_called_once_with("C:/private/second.hse")
+        password.set.assert_called_once_with("")
+        confirmation.set.assert_called_once_with("")
+        self.assertEqual(app._failed_quick_sources, {"failed-1": ("encrypt", "C:/private/first.hse")})
+        retry_button.configure.assert_called_once_with(state="disabled")
+
     def test_start_page_lists_core_user_tasks(self) -> None:
         targets = {target for _, _, actions in START_TASK_GROUPS for target, _ in actions}
         self.assertTrue(

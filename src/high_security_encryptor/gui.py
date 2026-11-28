@@ -944,7 +944,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self._active_quick_job_id: str | None = None
         self._quick_job_ids: list[str] = []
         self._quick_job_sources: dict[str, tuple[str, str]] = {}
-        self._last_failed_quick_source: tuple[str, str] | None = None
+        self._failed_quick_sources: dict[str, tuple[str, str]] = {}
         self._close_requested = False
 
         self.pack(fill=tk.BOTH, expand=True)
@@ -1553,7 +1553,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self.cancel_job_button = ttk.Button(button_row, text="取消当前作业", command=self._cancel_active_job, state=tk.DISABLED)
         self.cancel_job_button.pack(side=tk.RIGHT, padx=(0, 8))
         self.retry_job_button = ttk.Button(
-            button_row, text="重试最近失败项", command=self._prepare_quick_retry, state=tk.DISABLED
+            button_row, text="重试选中的失败作业", command=self._prepare_quick_retry, state=tk.DISABLED
         )
         self.retry_job_button.pack(side=tk.RIGHT, padx=(0, 8))
 
@@ -2284,7 +2284,6 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self.after(0, self._show_queue_job_update, snapshot)
 
     def _show_queue_job_update(self, snapshot: JobSnapshot) -> None:
-        self._refresh_job_history()
         if snapshot.state in {JobState.CANCELLED, JobState.SUCCEEDED, JobState.PARTIAL, JobState.FAILED}:
             if snapshot.job_id in self._quick_job_ids:
                 self._quick_job_ids.remove(snapshot.job_id)
@@ -2294,21 +2293,25 @@ class HighSecurityEncryptorApp(ttk.Frame):
             elif snapshot.state == JobState.CANCELLED:
                 self._append_log(f"{snapshot.message}\n\n")
             elif snapshot.state == JobState.FAILED and retry_source is not None:
-                self._last_failed_quick_source = retry_source
+                self._failed_quick_sources[snapshot.job_id] = retry_source
                 self.retry_job_button.configure(state=tk.NORMAL)
                 self._append_log(
-                    f"{snapshot.message} 可选择“重试最近失败项”，重新输入密码并确认新计划。\n\n"
+                    f"{snapshot.message} 选择失败作业后可重新输入密码并确认新计划。\n\n"
                 )
             else:
                 self._append_log(f"{snapshot.message} 请检查输入文件、密码和目标磁盘空间。\n\n")
         if self._active_quick_job_id == snapshot.job_id:
             self._active_quick_job_id = self._quick_job_ids[0] if self._quick_job_ids else None
         self._is_busy = bool(self._quick_job_ids)
+        self._refresh_job_history()
         self._refresh_queue_status()
 
     def _refresh_job_history(self) -> None:
         snapshots = self._job_controller.list_snapshots()
         visible_ids = {snapshot.job_id for snapshot in snapshots}
+        self._failed_quick_sources = {
+            job_id: source for job_id, source in self._failed_quick_sources.items() if job_id in visible_ids
+        }
         for job_id in self.job_tree.get_children(""):
             if job_id not in visible_ids:
                 self.job_tree.delete(job_id)
@@ -2331,11 +2334,15 @@ class HighSecurityEncryptorApp(ttk.Frame):
         snapshot = None if not selection else self._job_controller.get(selection[0])
         if snapshot is None:
             self.job_detail.set("选择一项作业可查看最近状态说明。")
+            self.retry_job_button.configure(state=tk.DISABLED)
             return
         state = JOB_STATE_LABELS.get(snapshot.state, "未知状态")
         detail = snapshot.message or "没有附加说明。"
         current_item = "" if not snapshot.current_item else f" 当前项目：{snapshot.current_item}。"
         self.job_detail.set(f"{state}。{detail}{current_item}")
+        self.retry_job_button.configure(
+            state=tk.NORMAL if snapshot.job_id in self._failed_quick_sources else tk.DISABLED
+        )
 
     def _refresh_queue_status(self) -> None:
         job_id = self._active_quick_job_id
@@ -2357,14 +2364,18 @@ class HighSecurityEncryptorApp(ttk.Frame):
             self._job_controller.cancel(self._active_quick_job_id)
 
     def _prepare_quick_retry(self) -> None:
-        if self._last_failed_quick_source is None:
+        selection = self.job_tree.selection()
+        if not selection:
             return
-        action, source_path = self._last_failed_quick_source
+        job_id = selection[0]
+        source = self._failed_quick_sources.pop(job_id, None)
+        if source is None:
+            return
+        action, source_path = source
         self.quick_action.set(QUICK_ACTION_LABELS[action])
         self.quick_source.set(source_path)
         self.quick_password.set("")
         self.quick_password_confirm.set("")
-        self._last_failed_quick_source = None
         self.retry_job_button.configure(state=tk.DISABLED)
         self._select_main_tab("快速使用")
         self.quick_password_entry.focus_set()
