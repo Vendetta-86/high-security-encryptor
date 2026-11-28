@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import ctypes
+import hashlib
 import io
 import json
 import os
@@ -62,6 +63,17 @@ def _write_payload(path: Path, size_bytes: int) -> None:
             remaining -= len(part)
 
 
+def _write_manifest_payload(root: Path, size_bytes: int, file_count: int) -> None:
+    if size_bytes < file_count or file_count <= 0:
+        raise ValueError("manifest size must provide at least one byte per file")
+    base_size, remainder = divmod(size_bytes, file_count)
+    for index in range(file_count):
+        relative = Path(f"nested-{index // 4:03d}") / f"payload-{index:04d}.bin"
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_payload(path, base_size + (index < remainder))
+
+
 def _workspace_bytes(root: Path) -> int:
     total = 0
     for path in root.rglob("*"):
@@ -73,6 +85,19 @@ def _workspace_bytes(root: Path) -> int:
     return total
 
 
+def _manifest_hashes(root: Path, *, single_file: bool = False) -> dict[str, str]:
+    paths = [root] if single_file else [path for path in root.rglob("*") if path.is_file()]
+    result: dict[str, str] = {}
+    for path in paths:
+        relative = path.name if single_file else path.relative_to(root).as_posix()
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        result[relative] = digest.hexdigest()
+    return result
+
+
 def _worker(
     operation: str, source: Path, archive: Path, output_dir: Path, keyfile: Path, format_version: int,
 ) -> dict[str, int]:
@@ -81,15 +106,20 @@ def _worker(
 
     tracemalloc.start()
     if format_version in (4, 5):
-        view_files = (
-            [(source.name, source)],
-            [(source.name, source)],
-        )
+        files = [
+            (path.relative_to(source).as_posix(), path)
+            for path in sorted(source.rglob("*"))
+            if path.is_file()
+        ] if source.is_dir() else [(source.name, source)]
+        view_files = (files, files)
         if operation == "create" and format_version == 4:
             from high_security_encryptor.hse2.container_v4_records import V4_RECORD_PAYLOAD_SIZE
             from high_security_encryptor.hse2.container_v4_workflows import create_v4_archive
 
-            records_per_view = (source.stat().st_size + V4_RECORD_PAYLOAD_SIZE - 1) // V4_RECORD_PAYLOAD_SIZE
+            records_per_view = sum(
+                (path.stat().st_size + V4_RECORD_PAYLOAD_SIZE - 1) // V4_RECORD_PAYLOAD_SIZE
+                for _name, path in files
+            )
             create_v4_archive(
                 output_path=archive,
                 view_passwords=("benchmark-primary", "benchmark-secondary"),
@@ -158,10 +188,14 @@ def _measure(
     if process.returncode:
         raise RuntimeError(f"{operation} worker failed: {stderr.strip() or stdout.strip()}")
     result = json.loads(stdout)
-    size_mib = source.stat().st_size // (1024 * 1024)
+    source_bytes = _workspace_bytes(source) if source.is_dir() else source.stat().st_size
+    size_mib = source_bytes // (1024 * 1024)
+    file_count = sum(1 for path in source.rglob("*") if path.is_file()) if source.is_dir() else 1
     measured = {
         "format_version": format_version,
-        "operation": f"v{format_version}-{operation}-{size_mib}MiB",
+        "operation": f"v{format_version}-{operation}-{size_mib}MiB-{file_count}files",
+        "source_file_count": file_count,
+        "source_size_bytes": source_bytes,
         "elapsed_seconds": round(elapsed_seconds, 3),
         "sampled_peak_workspace_bytes": sampled_peak_workspace_bytes,
         "peak_python_heap_mib": round(result["peak_python_bytes"] / (1024 * 1024), 2),
@@ -171,6 +205,18 @@ def _measure(
         measured["archive_size_bytes"] = archive.stat().st_size
     else:
         measured["restored_size_bytes"] = sum(path.stat().st_size for path in output_dir.rglob("*") if path.is_file())
+        expected = _manifest_hashes(source, single_file=source.is_file())
+        actual = _manifest_hashes(output_dir)
+        if source.is_dir() and format_version in (2, 3):
+            root_prefix = f"{source.name}/"
+            if actual and all(name.startswith(root_prefix) for name in actual):
+                actual = {name.removeprefix(root_prefix): digest for name, digest in actual.items()}
+        if actual != expected:
+            raise RuntimeError("restored manifest paths or SHA-256 digests do not match the source")
+        measured["restored_file_count"] = len(actual)
+        measured["restored_manifest_sha256"] = hashlib.sha256(
+            json.dumps(actual, sort_keys=True).encode("utf-8")
+        ).hexdigest()
     print(json.dumps(measured, sort_keys=True))
     result["elapsed_milliseconds"] = int(elapsed_seconds * 1000)
     return result
@@ -199,6 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--small-mib", type=int, default=8)
     parser.add_argument("--large-mib", type=int, default=128)
+    parser.add_argument("--file-count", type=int, default=16, help="Files in each nested multi-file manifest sample.")
     parser.add_argument("--max-growth-mib", type=float, default=32.0)
     parser.add_argument("--format-versions", type=int, nargs="+", choices=(2, 3, 4, 5), default=(3,))
     parser.add_argument("--report-only", action="store_true", help="Measure all requested formats without enforcing the memory-growth budget.")
@@ -207,6 +254,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("this benchmark measures Windows working set and must run on Windows")
     if args.small_mib <= 0 or args.large_mib <= args.small_mib or args.max_growth_mib <= 0:
         parser.error("require 0 < --small-mib < --large-mib and a positive --max-growth-mib")
+    if args.file_count <= 0 or args.file_count > args.small_mib * 1024 * 1024:
+        parser.error("--file-count must be positive and no larger than the smallest sample in bytes")
 
     with tempfile.TemporaryDirectory(prefix="hse2-v3-memory-") as temp_dir:
         base = Path(temp_dir)
@@ -216,10 +265,10 @@ def main(argv: list[str] | None = None) -> int:
         for format_version in args.format_versions:
             measurements[str(format_version)] = {}
             for size_mib in (args.small_mib, args.large_mib):
-                source = base / f"payload-{size_mib}MiB.bin"
+                source = base / f"payload-{size_mib}MiB"
                 archive = base / f"archive-v{format_version}-{size_mib}MiB.hse2"
                 output_dir = base / f"opened-v{format_version}-{size_mib}MiB"
-                _write_payload(source, size_mib * 1024 * 1024)
+                _write_manifest_payload(source, size_mib * 1024 * 1024, args.file_count)
                 measurements[str(format_version)][str(size_mib)] = {
                     operation: _measure(operation, source, archive, output_dir, keyfile, format_version)
                     for operation in ("create", "open")

@@ -69,6 +69,15 @@ QUICK_ACTION_LABELS = {
     "encrypt": "加密",
     "decrypt": "解密",
 }
+JOB_STATE_LABELS = {
+    JobState.QUEUED: "排队中",
+    JobState.RUNNING: "进行中",
+    JobState.CANCELLING: "等待安全取消",
+    JobState.CANCELLED: "已取消",
+    JobState.SUCCEEDED: "已完成",
+    JobState.PARTIAL: "部分完成",
+    JobState.FAILED: "失败",
+}
 
 START_TASK_GROUPS = (
     (
@@ -114,6 +123,23 @@ def build_quick_task_guidance(action: str) -> str:
         return QUICK_TASK_GUIDANCE[action]
     except KeyError as exc:
         raise ValueError("请选择加密或解密。") from exc
+
+
+def format_job_snapshot_row(snapshot: JobSnapshot) -> tuple[str, str, str, str, str]:
+    """Return a credential-free, path-minimized row for the recent-job list."""
+
+    if snapshot.total_items is None:
+        progress = str(snapshot.completed_items)
+    else:
+        progress = f"{snapshot.completed_items}/{snapshot.total_items}"
+    current_item = snapshot.current_item or "—"
+    return (
+        snapshot.job_id,
+        snapshot.title,
+        JOB_STATE_LABELS.get(snapshot.state, "未知状态"),
+        progress,
+        current_item,
+    )
 
 
 REMOVABLE_ENCRYPTION_METHOD_LABELS = {
@@ -1516,7 +1542,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         log_frame = ttk.Frame(self, padding=(0, 10, 0, 0))
         log_frame.grid(row=1, column=0, sticky="nsew")
         log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(1, weight=1)
+        log_frame.rowconfigure(2, weight=1)
 
         button_row = ttk.Frame(log_frame)
         button_row.grid(row=0, column=0, sticky="ew")
@@ -1531,8 +1557,36 @@ class HighSecurityEncryptorApp(ttk.Frame):
         )
         self.retry_job_button.pack(side=tk.RIGHT, padx=(0, 8))
 
+        history_frame = ttk.LabelFrame(log_frame, text="最近作业（仅保存在内存中）", padding=(6, 4))
+        history_frame.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        history_frame.columnconfigure(0, weight=1)
+        self.job_tree = ttk.Treeview(
+            history_frame,
+            columns=("title", "state", "progress", "item"),
+            show="headings",
+            height=4,
+            selectmode="browse",
+        )
+        for key, title, width in (
+            ("title", "任务", 130),
+            ("state", "状态", 100),
+            ("progress", "进度", 70),
+            ("item", "当前项目", 180),
+        ):
+            self.job_tree.heading(key, text=title)
+            self.job_tree.column(key, width=width, minwidth=60, stretch=(key == "item"))
+        self.job_tree.grid(row=0, column=0, sticky="ew")
+        history_scrollbar = ttk.Scrollbar(history_frame, orient=tk.VERTICAL, command=self.job_tree.yview)
+        history_scrollbar.grid(row=0, column=1, sticky="ns")
+        self.job_tree.configure(yscrollcommand=history_scrollbar.set)
+        self.job_tree.bind("<<TreeviewSelect>>", self._show_selected_job_detail)
+        self.job_detail = tk.StringVar(value="选择一项作业可查看最近状态说明。")
+        ttk.Label(history_frame, textvariable=self.job_detail, wraplength=900, justify=tk.LEFT).grid(
+            row=1, column=0, columnspan=2, sticky="ew", pady=(4, 0)
+        )
+
         self.log_text = scrolledtext.ScrolledText(log_frame, height=16, wrap=tk.WORD)
-        self.log_text.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
+        self.log_text.grid(row=2, column=0, sticky="nsew", pady=(6, 0))
 
     def _add_choice_row(
         self,
@@ -2230,6 +2284,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self.after(0, self._show_queue_job_update, snapshot)
 
     def _show_queue_job_update(self, snapshot: JobSnapshot) -> None:
+        self._refresh_job_history()
         if snapshot.state in {JobState.CANCELLED, JobState.SUCCEEDED, JobState.PARTIAL, JobState.FAILED}:
             if snapshot.job_id in self._quick_job_ids:
                 self._quick_job_ids.remove(snapshot.job_id)
@@ -2251,6 +2306,37 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self._is_busy = bool(self._quick_job_ids)
         self._refresh_queue_status()
 
+    def _refresh_job_history(self) -> None:
+        snapshots = self._job_controller.list_snapshots()
+        visible_ids = {snapshot.job_id for snapshot in snapshots}
+        for job_id in self.job_tree.get_children(""):
+            if job_id not in visible_ids:
+                self.job_tree.delete(job_id)
+        for snapshot in snapshots:
+            row = format_job_snapshot_row(snapshot)
+            values = row[1:]
+            if self.job_tree.exists(snapshot.job_id):
+                self.job_tree.item(snapshot.job_id, values=values)
+            else:
+                self.job_tree.insert("", tk.END, iid=snapshot.job_id, values=values)
+        children = self.job_tree.get_children("")
+        if children and not self.job_tree.selection():
+            self.job_tree.selection_set(children[-1])
+        self._show_selected_job_detail()
+
+    def _show_selected_job_detail(self, _event: Any = None) -> None:
+        if not hasattr(self, "job_tree") or not hasattr(self, "job_detail"):
+            return
+        selection = self.job_tree.selection()
+        snapshot = None if not selection else self._job_controller.get(selection[0])
+        if snapshot is None:
+            self.job_detail.set("选择一项作业可查看最近状态说明。")
+            return
+        state = JOB_STATE_LABELS.get(snapshot.state, "未知状态")
+        detail = snapshot.message or "没有附加说明。"
+        current_item = "" if not snapshot.current_item else f" 当前项目：{snapshot.current_item}。"
+        self.job_detail.set(f"{state}。{detail}{current_item}")
+
     def _refresh_queue_status(self) -> None:
         job_id = self._active_quick_job_id
         snapshot = None if job_id is None else self._job_controller.get(job_id)
@@ -2261,7 +2347,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         progress = "" if snapshot.progress_percent is None else f" · {snapshot.progress_percent}%"
         current_item = "" if not snapshot.current_item else f" · {snapshot.current_item}"
         self.job_status.set(
-            f"队列 {len(self._quick_job_ids)} 项：{snapshot.title} · {snapshot.state.value}"
+            f"队列 {len(self._quick_job_ids)} 项：{snapshot.title} · {JOB_STATE_LABELS.get(snapshot.state, '未知状态')}"
             f"{progress}{current_item} · {snapshot.message}"
         )
         self.cancel_job_button.configure(state=tk.NORMAL)

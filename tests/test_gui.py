@@ -26,6 +26,7 @@ from high_security_encryptor.gui import (
     build_batch_args,
     build_quick_task_guidance,
     format_quick_action_plan,
+    format_job_snapshot_row,
     build_init_example_args,
     build_validate_config_args,
     choose_multi_file_workflow,
@@ -43,6 +44,7 @@ from high_security_encryptor.gui import (
     run_quick_action,
     split_drop_paths,
 )
+from high_security_encryptor.job_controller import JobSnapshot, JobState
 from high_security_encryptor.removable_bitlocker import (
     BitLockerActionResult,
     BitLockerOperationError,
@@ -52,6 +54,23 @@ from high_security_encryptor.removable_bitlocker import (
 
 
 class GuiTests(unittest.TestCase):
+    def test_job_history_row_uses_human_state_and_item_progress(self) -> None:
+        snapshot = JobSnapshot(
+            job_id="job-1",
+            title="快速加密",
+            state=JobState.RUNNING,
+            completed_items=2,
+            total_items=5,
+            current_item="report.txt",
+            message="正在安全处理。",
+            submitted_at=1.0,
+            finished_at=None,
+        )
+
+        row = format_job_snapshot_row(snapshot)
+
+        self.assertEqual(row, ("job-1", "快速加密", "进行中", "2/5", "report.txt"))
+
     def test_start_page_lists_core_user_tasks(self) -> None:
         targets = {target for _, _, actions in START_TASK_GROUPS for target, _ in actions}
         self.assertTrue(
