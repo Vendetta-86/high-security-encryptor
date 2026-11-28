@@ -7,7 +7,7 @@ import hashlib
 import os
 import struct
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO, Callable, Iterator
 
 from Crypto.Cipher import AES
 
@@ -34,7 +34,15 @@ from .streaming_primitives import (
 )
 
 
-def encrypt_streaming(source: str | Path, target: str | Path, password: str, chunk_size: int = DEFAULT_CHUNK_SIZE) -> Path:
+def encrypt_streaming(
+    source: str | Path,
+    target: str | Path,
+    password: str,
+    chunk_size: int = DEFAULT_CHUNK_SIZE,
+    *,
+    cancel_check: Callable[[], None] | None = None,
+    replace_target: bool = True,
+) -> Path:
     """把文件加密为 `HSE1` 流式容器。"""
 
     source_path = Path(source)
@@ -53,10 +61,12 @@ def encrypt_streaming(source: str | Path, target: str | Path, password: str, chu
     chunk_count = 0
     plaintext_digest = hashlib.sha256()
 
-    with atomic_output_path(target_path) as temp_target:
+    with atomic_output_path(target_path, replace_target=replace_target) as temp_target:
         with source_path.open("rb") as src, temp_target.open("wb") as dst:
             dst.write(header)
             while True:
+                if cancel_check is not None:
+                    cancel_check()
                 plaintext = src.read(chunk_size)
                 if not plaintext:
                     break
@@ -80,6 +90,8 @@ def encrypt_streaming(source: str | Path, target: str | Path, password: str, chu
             trailer_tag = trailer_cipher.encrypt_and_digest(b"")[1]
             dst.write(TRAILER_STRUCT.pack(chunk_count, total_plaintext_size, digest_bytes, trailer_tag))
             flush_file(dst)
+            if cancel_check is not None:
+                cancel_check()
     return target_path
 
 
@@ -116,7 +128,14 @@ def encrypted_output_stream(
                     writer.abort()
 
 
-def decrypt_streaming(source: str | Path, target: str | Path, password: str) -> Path:
+def decrypt_streaming(
+    source: str | Path,
+    target: str | Path,
+    password: str,
+    *,
+    cancel_check: Callable[[], None] | None = None,
+    replace_target: bool = True,
+) -> Path:
     """解密 `HSE1` 流式容器并验证全部完整性校验。"""
 
     source_path = Path(source)
@@ -140,9 +159,11 @@ def decrypt_streaming(source: str | Path, target: str | Path, password: str) -> 
         chunk_index = 0
         total_plaintext_size = 0
         plaintext_digest = hashlib.sha256()
-        with atomic_output_path(target_path) as temp_target:
+        with atomic_output_path(target_path, replace_target=replace_target) as temp_target:
             with temp_target.open("wb") as dst:
                 while src.tell() < payload_end:
+                    if cancel_check is not None:
+                        cancel_check()
                     meta = src.read(CHUNK_HEADER_STRUCT.size)
                     if len(meta) != CHUNK_HEADER_STRUCT.size:
                         raise IntegrityError("truncated chunk metadata")
@@ -188,6 +209,8 @@ def decrypt_streaming(source: str | Path, target: str | Path, password: str) -> 
                     raise IntegrityError("plaintext size mismatch")
                 if expected_digest != plaintext_digest.digest():
                     raise IntegrityError("plaintext digest mismatch")
+                if cancel_check is not None:
+                    cancel_check()
                 flush_file(dst)
     return target_path
 

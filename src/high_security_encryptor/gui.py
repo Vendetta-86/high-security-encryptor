@@ -15,7 +15,7 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
-from typing import Any
+from typing import Any, Callable
 
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -40,6 +40,8 @@ from .removable_bitlocker import (
     open_mount_point,
     unlock_removable_bitlocker,
 )
+from .streaming_primitives import HEADER_MAGIC
+from .job_controller import JobContext, JobController, JobSnapshot, JobState
 
 
 SECURITY_MODES = ("compatible", "hardened", "no-password-tables")
@@ -137,6 +139,7 @@ HELP_TEXT = """使用说明
 加密：文件会生成 .hse；文件夹会生成一个加密后的文件夹文件。输出默认放在原文件旁边，遇到重名会自动改名，不会覆盖已有文件。
 解密：选择 .hse 或 .zip.hse 文件，输入主加密密码。普通文件会恢复到同目录；文件夹会解到一个新的目录。
 多个文件：点击“多个文件加密”或拖入多个项目，系统会转到“文件加密”的多文件配置；多个 .hse 文件会转到“文件解密”的多文件配置。
+单文件队列：支持顺序提交多个 HSE1 流式文件任务；运行结果区显示当前项并可在分块检查点取消。旧版文件、文件夹归档和其他配置任务没有安全取消点，不提供强制终止。
 主加密密码：加密时需要输入两次确认。请务必记住主加密密码，密码丢失后无法恢复。
 
 检查配置
@@ -543,7 +546,14 @@ def write_json_config_file(payload: dict[str, Any], output_path: str | Path) -> 
     return target
 
 
-def run_quick_action(action: str, source_path: str | Path, password: str) -> QuickActionResult:
+def run_quick_action(
+    action: str,
+    source_path: str | Path,
+    password: str,
+    *,
+    cancel_check: Callable[[], None] | None = None,
+    planned_output_path: str | Path | None = None,
+) -> QuickActionResult:
     """Run the no-config quick encrypt/decrypt workflow."""
 
     normalized_action = _require_choice(action, QUICK_ACTIONS, "请选择加密或解密。", QUICK_ACTION_LABELS)
@@ -569,8 +579,12 @@ def run_quick_action(action: str, source_path: str | Path, password: str) -> Qui
             )
         if not source.is_file():
             raise ValueError("请选择文件或文件夹。")
-        target = make_available_path(get_encrypted_target_path(source))
-        encrypt_file_streaming(source, target, password)
+        target = (
+            Path(planned_output_path)
+            if planned_output_path is not None
+            else make_available_path(get_encrypted_target_path(source))
+        )
+        encrypt_file_streaming(source, target, password, cancel_check=cancel_check, no_overwrite=True)
         return QuickActionResult(
             action=normalized_action,
             output_path=target,
@@ -591,8 +605,12 @@ def run_quick_action(action: str, source_path: str | Path, password: str) -> Qui
             detail="文件夹包已解密到新目录。",
         )
     if source.name.endswith(".hse"):
-        target = make_available_path(source.with_name(source.name[:-4]))
-        decrypt_file_streaming(source, target, password)
+        target = (
+            Path(planned_output_path)
+            if planned_output_path is not None
+            else make_available_path(source.with_name(source.name[:-4]))
+        )
+        decrypt_file_streaming(source, target, password, cancel_check=cancel_check, no_overwrite=True)
         return QuickActionResult(
             action=normalized_action,
             output_path=target,
@@ -896,6 +914,12 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self.master.minsize(860, 620)
         self._is_busy = False
         self._last_generated_runtime_env: dict[str, str] = {}
+        self._job_controller = JobController()
+        self._active_quick_job_id: str | None = None
+        self._quick_job_ids: list[str] = []
+        self._quick_job_sources: dict[str, tuple[str, str]] = {}
+        self._last_failed_quick_source: tuple[str, str] | None = None
+        self._close_requested = False
 
         self.pack(fill=tk.BOTH, expand=True)
         self.columnconfigure(0, weight=1)
@@ -904,6 +928,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
 
         self._build_controls()
         self._build_log()
+        self.master.protocol("WM_DELETE_WINDOW", self._close_app)
         self.after(150, lambda: self._refresh_removable_devices(show_message=False, write_log=False))
 
     def _build_controls(self) -> None:
@@ -1026,7 +1051,8 @@ class HighSecurityEncryptorApp(ttk.Frame):
         ttk.Button(frame, text="选择文件夹", command=self._browse_quick_folder).grid(row=2, column=3, pady=4)
 
         ttk.Label(frame, text="主加密密码").grid(row=3, column=0, sticky="w", pady=4)
-        ttk.Entry(frame, textvariable=self.quick_password, show="*").grid(
+        self.quick_password_entry = ttk.Entry(frame, textvariable=self.quick_password, show="*")
+        self.quick_password_entry.grid(
             row=3,
             column=1,
             sticky="ew",
@@ -1495,7 +1521,15 @@ class HighSecurityEncryptorApp(ttk.Frame):
         button_row = ttk.Frame(log_frame)
         button_row.grid(row=0, column=0, sticky="ew")
         ttk.Label(button_row, text="运行结果").pack(side=tk.LEFT)
+        self.job_status = tk.StringVar(value="作业：空闲")
+        ttk.Label(button_row, textvariable=self.job_status).pack(side=tk.LEFT, padx=(12, 0))
         ttk.Button(button_row, text="清空结果", command=self._clear_log).pack(side=tk.RIGHT)
+        self.cancel_job_button = ttk.Button(button_row, text="取消当前作业", command=self._cancel_active_job, state=tk.DISABLED)
+        self.cancel_job_button.pack(side=tk.RIGHT, padx=(0, 8))
+        self.retry_job_button = ttk.Button(
+            button_row, text="重试最近失败项", command=self._prepare_quick_retry, state=tk.DISABLED
+        )
+        self.retry_job_button.pack(side=tk.RIGHT, padx=(0, 8))
 
         self.log_text = scrolledtext.ScrolledText(log_frame, height=16, wrap=tk.WORD)
         self.log_text.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
@@ -2096,7 +2130,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
             messagebox.showerror("移动存储加密", str(exc))
 
     def _run_quick(self) -> None:
-        if self._is_busy:
+        if self._is_busy and not self._quick_job_ids:
             messagebox.showinfo("正在处理", "上一个任务还没结束，请稍后再试。")
             return
 
@@ -2126,6 +2160,19 @@ class HighSecurityEncryptorApp(ttk.Frame):
                 self._open_encrypt_multi_file_setup([source_path], main_password=password)
                 return
 
+        source = Path(source_path)
+        try:
+            queue_safe = source.is_file()
+            if queue_safe and action == "decrypt":
+                with source.open("rb") as encrypted_file:
+                    queue_safe = encrypted_file.read(len(HEADER_MAGIC)) == HEADER_MAGIC
+        except OSError as exc:
+            self._show_input_error(ValueError(str(exc)))
+            return
+        if self._is_busy and not queue_safe:
+            messagebox.showinfo("队列正在处理", "当前队列包含不能安全取消的流程，请等它们结束后再开始此操作。")
+            return
+
         try:
             plan = build_quick_action_plan(action, source_path)
         except (OSError, ValueError) as exc:
@@ -2133,6 +2180,41 @@ class HighSecurityEncryptorApp(ttk.Frame):
             return
         if not messagebox.askyesno("确认操作计划", format_quick_action_plan(plan)):
             self._append_log("已取消；尚未开始处理文件。\n\n")
+            return
+
+        if queue_safe:
+            self._is_busy = True
+            self._append_log(f"快速{QUICK_ACTION_LABELS[action]}：{source_path}\n")
+
+            def execute(context: JobContext) -> str:
+                context.report_progress(0, Path(source_path).name)
+                result = run_quick_action(
+                    action,
+                    source_path,
+                    password,
+                    cancel_check=context.check_cancelled,
+                    planned_output_path=plan.output_path,
+                )
+                context.report_progress(1, Path(source_path).name)
+                return f"{result.detail} 输出位置：{result.output_path}"
+
+            try:
+                job_id = self._job_controller.submit(
+                    f"快速{QUICK_ACTION_LABELS[action]}",
+                    execute,
+                    total_items=1,
+                    listener=self._queue_job_update,
+                )
+                self._quick_job_ids.append(job_id)
+                self._quick_job_sources[job_id] = (action, source_path)
+                if self._active_quick_job_id is None:
+                    self._active_quick_job_id = job_id
+                self.quick_password.set("")
+                self.quick_password_confirm.set("")
+                self._refresh_queue_status()
+            except Exception:
+                self._is_busy = bool(self._quick_job_ids)
+                raise
             return
 
         self._is_busy = True
@@ -2143,6 +2225,95 @@ class HighSecurityEncryptorApp(ttk.Frame):
             daemon=True,
         )
         worker.start()
+
+    def _queue_job_update(self, snapshot: JobSnapshot) -> None:
+        self.after(0, self._show_queue_job_update, snapshot)
+
+    def _show_queue_job_update(self, snapshot: JobSnapshot) -> None:
+        if snapshot.state in {JobState.CANCELLED, JobState.SUCCEEDED, JobState.PARTIAL, JobState.FAILED}:
+            if snapshot.job_id in self._quick_job_ids:
+                self._quick_job_ids.remove(snapshot.job_id)
+            retry_source = self._quick_job_sources.pop(snapshot.job_id, None)
+            if snapshot.state == JobState.SUCCEEDED:
+                self._append_log(f"{snapshot.message}\n\n")
+            elif snapshot.state == JobState.CANCELLED:
+                self._append_log(f"{snapshot.message}\n\n")
+            elif snapshot.state == JobState.FAILED and retry_source is not None:
+                self._last_failed_quick_source = retry_source
+                self.retry_job_button.configure(state=tk.NORMAL)
+                self._append_log(
+                    f"{snapshot.message} 可选择“重试最近失败项”，重新输入密码并确认新计划。\n\n"
+                )
+            else:
+                self._append_log(f"{snapshot.message} 请检查输入文件、密码和目标磁盘空间。\n\n")
+        if self._active_quick_job_id == snapshot.job_id:
+            self._active_quick_job_id = self._quick_job_ids[0] if self._quick_job_ids else None
+        self._is_busy = bool(self._quick_job_ids)
+        self._refresh_queue_status()
+
+    def _refresh_queue_status(self) -> None:
+        job_id = self._active_quick_job_id
+        snapshot = None if job_id is None else self._job_controller.get(job_id)
+        if snapshot is None:
+            self.job_status.set("作业队列：空闲")
+            self.cancel_job_button.configure(state=tk.DISABLED)
+            return
+        progress = "" if snapshot.progress_percent is None else f" · {snapshot.progress_percent}%"
+        current_item = "" if not snapshot.current_item else f" · {snapshot.current_item}"
+        self.job_status.set(
+            f"队列 {len(self._quick_job_ids)} 项：{snapshot.title} · {snapshot.state.value}"
+            f"{progress}{current_item} · {snapshot.message}"
+        )
+        self.cancel_job_button.configure(state=tk.NORMAL)
+
+    def _cancel_active_job(self) -> None:
+        if self._active_quick_job_id is not None:
+            self._job_controller.cancel(self._active_quick_job_id)
+
+    def _prepare_quick_retry(self) -> None:
+        if self._last_failed_quick_source is None:
+            return
+        action, source_path = self._last_failed_quick_source
+        self.quick_action.set(QUICK_ACTION_LABELS[action])
+        self.quick_source.set(source_path)
+        self.quick_password.set("")
+        self.quick_password_confirm.set("")
+        self._last_failed_quick_source = None
+        self.retry_job_button.configure(state=tk.DISABLED)
+        self._select_main_tab("快速使用")
+        self.quick_password_entry.focus_set()
+        self._append_log("已恢复失败项的操作和来源；请重新输入密码，点击“一键开始”并核对新计划。\n\n")
+
+    def _close_app(self) -> None:
+        if self._is_busy and self._active_quick_job_id is None:
+            messagebox.showinfo("正在处理", "当前流程没有安全取消点。请等待操作完成后再关闭窗口。")
+            return
+        if self._active_quick_job_id is not None:
+            self._close_requested = True
+            for job_id in tuple(self._quick_job_ids):
+                self._job_controller.cancel(job_id)
+            self.after(100, self._finish_close_when_idle)
+            return
+        self._job_controller.shutdown(wait=False)
+        self.master.destroy()
+
+    def _finish_close_when_idle(self) -> None:
+        if not self._close_requested:
+            return
+        snapshots = [self._job_controller.get(job_id) for job_id in self._quick_job_ids]
+        if any(
+            snapshot is not None and snapshot.state not in {
+                JobState.CANCELLED,
+                JobState.SUCCEEDED,
+                JobState.PARTIAL,
+                JobState.FAILED,
+            }
+            for snapshot in snapshots
+        ):
+            self.after(100, self._finish_close_when_idle)
+            return
+        self._job_controller.shutdown(wait=False)
+        self.master.destroy()
 
     def _execute_quick_worker(self, action: str, source_path: str, password: str) -> None:
         try:

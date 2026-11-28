@@ -10,8 +10,13 @@ from typing import BinaryIO, Iterator
 
 
 @contextmanager
-def atomic_output_path(target: str | Path, *, temp_dir: str | Path | None = None) -> Iterator[Path]:
-    """Yield a unique temp path and replace the target only after success."""
+def atomic_output_path(
+    target: str | Path,
+    *,
+    temp_dir: str | Path | None = None,
+    replace_target: bool = True,
+) -> Iterator[Path]:
+    """Stage output, then atomically replace or exclusively publish the target."""
 
     target_path = Path(target)
     file_descriptor, raw_temp_path = tempfile.mkstemp(
@@ -24,7 +29,15 @@ def atomic_output_path(target: str | Path, *, temp_dir: str | Path | None = None
     committed = False
     try:
         yield temp_path
-        os.replace(temp_path, target_path)
+        if replace_target:
+            os.replace(temp_path, target_path)
+        elif os.name == "nt":
+            # Windows rename fails atomically when the destination already exists.
+            os.rename(temp_path, target_path)
+        else:
+            # On POSIX, link publishes atomically only when the destination is absent.
+            os.link(temp_path, target_path)
+            temp_path.unlink()
         committed = True
     finally:
         if not committed and temp_path.exists():
