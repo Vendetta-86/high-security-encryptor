@@ -29,6 +29,20 @@ from .hse2_gui_actions import (
 RunCommand = Callable[[HSE2GuiCommandPlan], None]
 FieldWidgets = tuple[tk.Widget, ...]
 
+HSE2_NEW_OUTPUT_ACTIONS = frozenset({
+    "archive-create",
+    "v4-create",
+    "v5-create",
+    "v4-replace",
+    "v5-replace",
+    "v5-password-update",
+    "v5-compact",
+    "v4-to-v5",
+    "header-backup-export",
+    "generate-keyfile",
+    "dpapi-protect",
+})
+
 
 HSE2_GUI_FIELD_VISIBILITY: dict[str, frozenset[str]] = {
     "encrypt-config": frozenset({"config_path"}),
@@ -796,6 +810,30 @@ class HSE2ExperimentalTab(ttk.Frame):
 
     def _confirm_destructive_action(self) -> bool:
         action = self.action.get()
+        if action in HSE2_NEW_OUTPUT_ACTIONS and self.output_path.get().strip():
+            output_path = Path(self.output_path.get().strip()).expanduser()
+            input_path = self.input_path.get().strip()
+            if input_path and Path(input_path).expanduser().resolve() == output_path.resolve():
+                messagebox.showerror(
+                    "输出路径无效",
+                    "输出路径与输入归档相同。请选择新的输出路径，原归档必须保留。",
+                )
+                return False
+            output_exists = output_path.exists()
+            if output_exists and not self.force.get():
+                messagebox.showerror(
+                    "输出目标已存在",
+                    "所选输出目标已经存在。请选择新的输出路径，或明确启用覆盖并确认覆盖计划。",
+                )
+                return False
+            overwrite_note = "\n目标已存在；继续将覆盖该目标。" if output_exists else "\n不会覆盖现有目标。"
+            return messagebox.askyesno(
+                "确认 HSE2 输出计划",
+                f"操作：{HSE2_GUI_ACTION_LABELS.get(action, action)}\n"
+                f"输出目标：{output_path}\n"
+                "输入归档会保留；请先确认新输出可用后再处理旧文件。"
+                f"{overwrite_note}\n\n是否继续？",
+            )
         if action == "wrapper-remove":
             return messagebox.askyesno(
                 "确认移除 wrapper",
@@ -828,12 +866,6 @@ class HSE2ExperimentalTab(ttk.Frame):
                 "确认永久禁用访问",
                 "该操作会写出一个移除全部 wrapper 且标记 access_destroyed 的新 HSE2 容器。数据将无法再解锁。是否继续？",
             )
-        if action == "archive-create" and self.force.get() and self.output_path.get().strip():
-            if Path(self.output_path.get().strip()).exists():
-                return messagebox.askyesno(
-                    "确认覆盖 HSE2 归档",
-                    "输出路径已存在。覆盖会替换现有容器；请确认已有安全备份和可用解锁因子。是否继续？",
-                )
         return True
 
     def _browse_config(self) -> None:

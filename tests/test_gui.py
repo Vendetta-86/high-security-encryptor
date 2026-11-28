@@ -24,7 +24,9 @@ from high_security_encryptor.gui import (
     build_quick_action_plan,
     build_validation_result_guidance,
     build_batch_args,
+    build_batch_preflight_plan,
     _batch_config_item_count,
+    format_batch_preflight_plan,
     build_quick_task_guidance,
     format_quick_action_plan,
     format_job_snapshot_row,
@@ -73,7 +75,10 @@ class GuiTests(unittest.TestCase):
     def test_batch_cli_uses_job_queue_hooks_and_reports_command_output(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             config_path = Path(temp_dir) / "batch.json"
-            config_path.write_text(json.dumps({"sources": ["a.txt", "b.txt"]}), encoding="utf-8")
+            config_path.write_text(
+                json.dumps({"sources": ["a.txt", "b.txt"], "output_dir": temp_dir}),
+                encoding="utf-8",
+            )
             controller = Mock()
             controller.submit.return_value = "job-1"
             app = SimpleNamespace(
@@ -90,7 +95,8 @@ class GuiTests(unittest.TestCase):
             )
             args = ["encrypt-batch", "--config", str(config_path)]
 
-            HighSecurityEncryptorApp._run_cli(app, args, queue_batch=True)
+            with patch("high_security_encryptor.gui.messagebox.askokcancel", return_value=True):
+                HighSecurityEncryptorApp._run_cli(app, args, queue_batch=True)
 
             self.assertTrue(app._is_busy)
             self.assertEqual(app._queue_job_ids, ["job-1"])
@@ -125,6 +131,102 @@ class GuiTests(unittest.TestCase):
             context.report_progress.assert_any_call(0, "a.txt")
             context.report_item_completed.assert_called_once_with(1, "a.txt")
             app.after.assert_called_once()
+
+    def test_batch_preflight_lists_outputs_and_blocks_existing_targets_without_showing_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output_dir = root / "out"
+            output_dir.mkdir()
+            source = root / "secret-source.txt"
+            source.write_text("payload", encoding="utf-8")
+            conflict = output_dir / "secret-source.txt.hse"
+            conflict.write_bytes(b"existing")
+            config = root / "batch.json"
+            config.write_text(json.dumps({
+                "sources": [str(source)],
+                "source_passwords": {str(source): "do-not-display-this"},
+                "metadata_password": "also-secret",
+                "output_dir": str(output_dir),
+                "write_password_table": True,
+            }), encoding="utf-8")
+
+            plan = build_batch_preflight_plan(["encrypt-batch", "--config", str(config)])
+            summary = format_batch_preflight_plan(plan)
+
+            self.assertIn(conflict.resolve(), plan.conflicts)
+            self.assertEqual(plan.estimated_input_bytes, 7)
+            self.assertIn("batch_manifest.hsm", summary)
+            self.assertIn("发现已存在", summary)
+            self.assertNotIn("do-not-display-this", summary)
+            self.assertNotIn("also-secret", summary)
+
+    def test_batch_decryption_preflight_estimates_file_output_and_folder_target(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output_dir = root / "out"
+            output_dir.mkdir()
+            plain = root / "note.txt.hse"
+            folder = root / "photos.zip.hse"
+            plain.write_bytes(b"cipher")
+            folder.write_bytes(b"folder-cipher")
+            config = root / "decrypt.json"
+            config.write_text(json.dumps({
+                "encrypted_files": [str(plain), str(folder)],
+                "output_dir": str(output_dir),
+            }), encoding="utf-8")
+
+            plan = build_batch_preflight_plan(["decrypt-batch", "--config", str(config)])
+
+            self.assertEqual(plan.estimated_input_bytes, plain.stat().st_size + folder.stat().st_size)
+            self.assertIn((output_dir / "note.txt").resolve(), plan.output_paths)
+            self.assertIn((output_dir / "photos").resolve(), plan.output_paths)
+            self.assertFalse(plan.conflicts)
+
+    def test_batch_preflight_conflict_prevents_queue_submission(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output_dir = root / "out"
+            output_dir.mkdir()
+            source = root / "data.bin"
+            source.write_bytes(b"data")
+            (output_dir / "data.bin.hse").write_bytes(b"keep")
+            config_path = root / "batch.json"
+            config_path.write_text(json.dumps({
+                "sources": [str(source)], "output_dir": str(output_dir),
+            }), encoding="utf-8")
+            controller = Mock()
+            app = SimpleNamespace(
+                _is_busy=False, _queue_job_ids=[], _active_job_id=None,
+                _job_controller=controller, _append_log=Mock(),
+            )
+
+            with patch("high_security_encryptor.gui.messagebox.showerror") as showerror:
+                HighSecurityEncryptorApp._run_cli(
+                    app, ["encrypt-batch", "--config", str(config_path)], queue_batch=True
+                )
+
+            controller.submit.assert_not_called()
+            showerror.assert_called_once()
+            self.assertFalse(app._is_busy)
+
+    def test_batch_preflight_marks_size_unknown_after_unmeasurable_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output_dir = root / "out"
+            source_dir = root / "folder"
+            output_dir.mkdir()
+            source_dir.mkdir()
+            later_file = root / "later.bin"
+            later_file.write_bytes(b"12345")
+            config = root / "batch.json"
+            config.write_text(json.dumps({
+                "sources": [str(source_dir), str(later_file)],
+                "output_dir": str(output_dir),
+            }), encoding="utf-8")
+
+            plan = build_batch_preflight_plan(["encrypt-batch", "--config", str(config)])
+
+            self.assertIsNone(plan.estimated_input_bytes)
 
     def test_job_history_row_uses_human_state_and_item_progress(self) -> None:
         snapshot = JobSnapshot(

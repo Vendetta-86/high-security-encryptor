@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -29,6 +31,64 @@ from high_security_encryptor.hse2_gui_tab import (
 
 
 class HSE2GuiTabTests(unittest.TestCase):
+    def test_replace_output_confirmation_rejects_same_archive_path(self) -> None:
+        tab = SimpleNamespace(
+            action=SimpleNamespace(get=lambda: "v5-replace"),
+            input_path=SimpleNamespace(get=lambda: "C:/vault/archive.hse2"),
+            output_path=SimpleNamespace(get=lambda: "C:/vault/archive.hse2"),
+            force=SimpleNamespace(get=lambda: False),
+        )
+
+        with patch("high_security_encryptor.hse2_gui_tab.messagebox.showerror") as showerror, patch(
+            "high_security_encryptor.hse2_gui_tab.messagebox.askyesno"
+        ) as ask:
+            self.assertFalse(HSE2ExperimentalTab._confirm_destructive_action(tab))
+
+        showerror.assert_called_once_with(
+            "输出路径无效",
+            "输出路径与输入归档相同。请选择新的输出路径，原归档必须保留。",
+        )
+        ask.assert_not_called()
+
+    def test_existing_replace_output_requires_explicit_overwrite_confirmation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = Path(temp_dir) / "source.hse2"
+            output_path = Path(temp_dir) / "target.hse2"
+            input_path.write_bytes(b"source")
+            output_path.write_bytes(b"existing")
+            tab = SimpleNamespace(
+                action=SimpleNamespace(get=lambda: "v4-replace"),
+                input_path=SimpleNamespace(get=lambda: str(input_path)),
+                output_path=SimpleNamespace(get=lambda: str(output_path)),
+                force=SimpleNamespace(get=lambda: True),
+            )
+
+            with patch(
+                "high_security_encryptor.hse2_gui_tab.messagebox.askyesno", return_value=True
+            ) as ask:
+                self.assertTrue(HSE2ExperimentalTab._confirm_destructive_action(tab))
+
+        ask.assert_called_once()
+        title, message = ask.call_args.args
+        self.assertEqual(title, "确认 HSE2 输出计划")
+        self.assertIn(str(output_path), message)
+        self.assertIn("目标已存在；继续将覆盖该目标。", message)
+        self.assertIn("输入归档会保留", message)
+
+    def test_wrapper_removal_keeps_its_factor_safety_confirmation(self) -> None:
+        tab = SimpleNamespace(
+            action=SimpleNamespace(get=lambda: "wrapper-remove"),
+            new_wrapper_dpapi=SimpleNamespace(get=lambda: False),
+        )
+
+        with patch(
+            "high_security_encryptor.hse2_gui_tab.messagebox.askyesno", return_value=True
+        ) as ask:
+            self.assertTrue(HSE2ExperimentalTab._confirm_destructive_action(tab))
+
+        self.assertEqual(ask.call_args.args[0], "确认移除 wrapper")
+        self.assertIn("仍保留可用访问方式", ask.call_args.args[1])
+
     def test_archive_format_guidance_explains_v2_and_v3_memory_tradeoff(self) -> None:
         v2_guidance = build_archive_format_guidance("2")
         v3_guidance = build_archive_format_guidance("3")

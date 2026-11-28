@@ -2511,6 +2511,19 @@ class HighSecurityEncryptorApp(ttk.Frame):
         if queue_batch:
             command = args[0] if args else ""
             title = "批量加密" if command == "encrypt-batch" else "批量解密"
+            try:
+                preflight = build_batch_preflight_plan(args)
+            except ValueError as exc:
+                messagebox.showerror("无法预检批量输出", str(exc))
+                return
+            preflight_summary = format_batch_preflight_plan(preflight)
+            if preflight.conflicts:
+                messagebox.showerror("批量输出存在冲突", preflight_summary)
+                self._append_log(f"批量任务未加入队列：输出预检发现冲突。\n{preflight_summary}\n\n")
+                return
+            if not messagebox.askokcancel("确认批量任务计划", preflight_summary):
+                self._append_log(f"批量任务未开始：用户取消输出计划确认。\n{preflight_summary}\n\n")
+                return
             total_items = _batch_config_item_count(args)
 
             def execute(context: JobContext) -> str:
@@ -2701,6 +2714,156 @@ def _batch_config_item_count(args: list[str]) -> int | None:
     key = "sources" if command == "encrypt-batch" else "encrypted_files"
     items = payload.get(key)
     return len(items) if isinstance(items, list) else None
+
+
+@dataclass(frozen=True)
+class BatchPreflightPlan:
+    """Read-only estimate of a batch operation's top-level outputs."""
+
+    command: str
+    output_dir: Path
+    output_paths: tuple[Path, ...]
+    conflicts: tuple[Path, ...]
+    estimated_input_bytes: int | None
+    available_bytes: int | None
+
+
+def build_batch_preflight_plan(args: list[str]) -> BatchPreflightPlan:
+    """Build a path-only batch preflight without resolving or exposing secrets."""
+
+    command = args[0] if args else ""
+    config_path = _config_path_from_args(args)
+    if command not in {"encrypt-batch", "decrypt-batch"} or not config_path:
+        raise ValueError("无法读取批量任务配置，无法进行输出预检。")
+    try:
+        payload = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("无法读取批量任务配置，无法进行输出预检。") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("批量任务配置必须是 JSON 对象。")
+
+    output_dir_value = payload.get("output_dir")
+    if not isinstance(output_dir_value, str) or not output_dir_value.strip():
+        raise ValueError("批量任务配置缺少输出目录，无法进行输出预检。")
+    output_dir = Path(output_dir_value).expanduser()
+    output_paths: list[Path] = []
+    estimated_input_bytes: int | None = 0
+
+    def add_path(value: str | Path) -> None:
+        output_paths.append(Path(value).expanduser())
+
+    if command == "encrypt-batch":
+        sources = payload.get("sources")
+        if not isinstance(sources, list) or not sources or not all(isinstance(item, str) for item in sources):
+            raise ValueError("批量加密配置中的来源列表无效，无法进行输出预检。")
+        for source_value in sources:
+            source = Path(source_value).expanduser()
+            try:
+                if source.is_file():
+                    if estimated_input_bytes is not None:
+                        estimated_input_bytes += source.stat().st_size
+                elif source.is_dir():
+                    estimated_input_bytes = None
+                else:
+                    estimated_input_bytes = None
+            except OSError:
+                estimated_input_bytes = None
+        if payload.get("package_as_bundle") is True:
+            bundle_path = payload.get("bundle_output_path")
+            add_path(bundle_path.strip() if isinstance(bundle_path, str) and bundle_path.strip()
+                     else output_dir / "multi_file_bundle.zip.hse")
+            if payload.get("manifest_output_path"):
+                add_path(payload["manifest_output_path"])
+            if payload.get("template_output_path"):
+                add_path(payload["template_output_path"])
+            if payload.get("write_password_table") is True:
+                value = payload.get("password_table_output_path")
+                add_path(value if isinstance(value, str) and value.strip()
+                         else output_dir / "batch_password_table.hsm")
+        else:
+            for source_value in sources:
+                source = Path(source_value).expanduser()
+                if source.is_dir():
+                    add_path(get_folder_package_target_path(source, output_dir))
+                else:
+                    add_path(get_encrypted_target_path(source, output_dir))
+            add_path(payload.get("manifest_output_path") or output_dir / "batch_manifest.hsm")
+            if payload.get("write_password_table") is True:
+                add_path(payload.get("password_table_output_path") or output_dir / "batch_password_table.hsm")
+            add_path(payload.get("template_output_path") or output_dir / "batch_template.hsm")
+    else:
+        encrypted_files = payload.get("encrypted_files")
+        if not isinstance(encrypted_files, list) or not encrypted_files or not all(
+            isinstance(item, str) for item in encrypted_files
+        ):
+            raise ValueError("批量解密配置中的来源列表无效，无法进行输出预检。")
+        for encrypted_value in encrypted_files:
+            encrypted = Path(encrypted_value).expanduser()
+            try:
+                if encrypted.is_file():
+                    if estimated_input_bytes is not None:
+                        estimated_input_bytes += encrypted.stat().st_size
+                else:
+                    estimated_input_bytes = None
+            except OSError:
+                estimated_input_bytes = None
+            if encrypted.name.endswith(".zip.hse"):
+                add_path(output_dir / encrypted.name[:-8])
+            elif encrypted.name.endswith(".hse"):
+                add_path(output_dir / encrypted.name[:-4])
+            else:
+                estimated_input_bytes = None
+
+    normalized_paths = [path.resolve(strict=False) for path in output_paths]
+    conflicts = [path for path in normalized_paths if path.exists()]
+    if len(set(normalized_paths)) != len(normalized_paths):
+        duplicates = {path for path in normalized_paths if normalized_paths.count(path) > 1}
+        conflicts.extend(sorted(duplicates, key=str))
+    output_roots = {path.anchor.casefold() for path in normalized_paths}
+    try:
+        if len(output_roots) > 1:
+            available_bytes = None
+        else:
+            existing_output_dir = output_dir.resolve(strict=False)
+            while not existing_output_dir.exists() and existing_output_dir != existing_output_dir.parent:
+                existing_output_dir = existing_output_dir.parent
+            available_bytes = shutil.disk_usage(existing_output_dir).free
+    except OSError:
+        available_bytes = None
+    return BatchPreflightPlan(
+        command=command,
+        output_dir=output_dir,
+        output_paths=tuple(normalized_paths),
+        conflicts=tuple(dict.fromkeys(conflicts)),
+        estimated_input_bytes=estimated_input_bytes,
+        available_bytes=available_bytes,
+    )
+
+
+def format_batch_preflight_plan(plan: BatchPreflightPlan) -> str:
+    """Format a concise plan with explicit estimate and conflict limitations."""
+
+    operation = "批量加密" if plan.command == "encrypt-batch" else "批量解密"
+    lines = [f"操作：{operation}", f"目标目录：{plan.output_dir}", f"计划输出：{len(plan.output_paths)} 项"]
+    lines.extend(f"  • {path}" for path in plan.output_paths[:8])
+    if len(plan.output_paths) > 8:
+        lines.append(f"  …另有 {len(plan.output_paths) - 8} 项")
+    if plan.estimated_input_bytes is None:
+        lines.append("输入大小：无法可靠估算（包含目录、缺失来源或压缩归档）；解密后体积可能不同。")
+    else:
+        lines.append(f"输入大小：{format_size_bytes(plan.estimated_input_bytes)}（输出大小可能不同）。")
+    lines.append(
+        "目标磁盘可用空间：无法读取。" if plan.available_bytes is None
+        else f"目标磁盘可用空间：{format_size_bytes(plan.available_bytes)}（执行时可能变化）。"
+    )
+    if plan.conflicts:
+        lines.append("发现已存在或计划内重名输出，任务不会启动：")
+        lines.extend(f"  • {path}" for path in plan.conflicts[:8])
+        if len(plan.conflicts) > 8:
+            lines.append(f"  …另有 {len(plan.conflicts) - 8} 项")
+    else:
+        lines.append("未发现当前已存在或计划内重名的目标；批次会逐项写出，故障时可能保留已完成输出。")
+    return "\n".join(lines)
 
 
 def _extract_json_summary(stdout: str) -> dict[str, Any] | None:
