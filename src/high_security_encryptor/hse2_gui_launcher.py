@@ -21,6 +21,7 @@ from .hse2_gui_actions import HSE2GuiCommandPlan
 from .hse2_gui_tab import build_hse2_experimental_tab, hse2_gui_action_display_values
 from .hse2_header_backup_cli import main as hse2_header_backup_main
 from .hse2_inspect_cli import main as hse2_inspect_main
+from .hse2.container_v4_workflows import preview_v4_restore
 from .hse2_quickstart_gui_tab import build_hse2_quickstart_tab
 from .hse2_quickstart_wizard import HSE2QuickstartCommandStep, HSE2QuickstartWorkspace
 from .hse2_wrapper_cli import main as hse2_wrapper_main
@@ -212,7 +213,29 @@ class HSE2ExperimentalApp(ttk.Frame):
         if not input_path or not output_path:
             messagebox.showerror("无法确认 v4 操作", "操作缺少输入容器或输出路径。")
             return False
-        description = "恢复密码对应的一个视图到新目录" if plan.action == "v4-open" else "使用密码对应的视图创建一个新容器副本"
+        description = "使用密码对应的视图创建一个新容器副本"
+        if plan.action == "v4-open":
+            try:
+                preview = preview_v4_restore(
+                    input_path=input_path,
+                    password=plan.secret_inputs[0],
+                    output_dir=output_path,
+                )
+            except Exception as exc:  # noqa: BLE001 - Do not proceed if authenticated preflight fails.
+                self._append_log(f"\nv4 恢复预检失败：{exc}\n")
+                messagebox.showerror("恢复预检失败", "无法验证所选 v4 视图或读取目标信息；未开始恢复。")
+                return False
+            preview_summary = _build_v4_restore_confirmation(preview)
+            if preview["output_exists"] or preview["enough_space"] is False:
+                self._append_log(f"\n{preview_summary}\n")
+                messagebox.showerror("无法恢复实验性 HSE2 v4", "恢复目录已存在或目标磁盘空间不足；未开始恢复。")
+                return False
+            return messagebox.askyesno(
+                "确认实验性 HSE2 v4 恢复",
+                f"恢复密码对应的一个视图到新目录。\n\n{preview_summary}\n\n"
+                "预检只认证描述符和路径/大小元数据，不验证所有数据块；可用空间也可能变化。"
+                "此实验格式不保证可否认性。是否继续？",
+            )
         return messagebox.askyesno(
             "确认实验性 HSE2 v4 操作",
             f"{description}。\n\n输入：{input_path}\n输出：{output_path}\n\n"
@@ -422,6 +445,24 @@ def _build_archive_open_confirmation(payload: dict[str, Any], argv: list[str]) -
             "恢复操作仍会验证归档认证信息；可另选打开前完整校验以避免失败时留下恢复文件。",
             "是否继续？",
         ]
+    )
+
+
+def _build_v4_restore_confirmation(payload: dict[str, Any]) -> str:
+    available = payload.get("available_bytes")
+    enough = payload.get("enough_space")
+    available_text = "无法读取" if available is None else f"{available} 字节"
+    space_text = "无法估算" if enough is None else ("看起来足够" if enough else "不足")
+    return "\n".join(
+        (
+            f"输入容器：{payload.get('input_path', '')}",
+            f"恢复目录：{payload.get('output_dir', '')}",
+            f"视图：{payload.get('view_slot', '未知')}",
+            f"文件数：{payload.get('file_count', '未知')}",
+            f"明文总大小：{payload.get('plaintext_bytes', '未知')} 字节",
+            f"目标盘剩余空间：{available_text}（{space_text}）",
+            f"目标目录已存在：{'是' if payload.get('output_exists') else '否'}",
+        )
     )
 def _summarize_inspect(payload: dict[str, Any]) -> str:
     wrapper_types = payload.get("wrapper_types")

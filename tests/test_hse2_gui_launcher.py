@@ -9,11 +9,12 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from high_security_encryptor import hse2_gui_launcher
 from high_security_encryptor.gui import GuiCommandResult
-from high_security_encryptor.hse2_gui_launcher import HSE2ExperimentalApp, _build_archive_open_confirmation, _build_hse2_result_summary, _invoke_hse2_gui_command, _quote_argv, main
+from high_security_encryptor.hse2_gui_launcher import HSE2ExperimentalApp, _build_archive_open_confirmation, _build_hse2_result_summary, _build_v4_restore_confirmation, _invoke_hse2_gui_command, _quote_argv, main
 from high_security_encryptor.hse2_create_cli import main as create_main
 from high_security_encryptor.hse2.container_v4_workflows import create_v4_archive
 from high_security_encryptor.hse2.container_v5_workflows import create_v5_archive
@@ -22,6 +23,80 @@ from high_security_encryptor.hse2_quickstart_gui_tab import HSE2QuickstartTab, b
 
 
 class HSE2GuiLauncherTests(unittest.TestCase):
+    def test_v4_restore_confirmation_summarizes_preview_and_space(self) -> None:
+        summary = _build_v4_restore_confirmation(
+            {
+                "input_path": "archive.hse2",
+                "output_dir": "restored",
+                "view_slot": 1,
+                "file_count": 3,
+                "plaintext_bytes": 1024,
+                "available_bytes": 4096,
+                "enough_space": True,
+                "output_exists": False,
+            }
+        )
+        self.assertIn("输入容器：archive.hse2", summary)
+        self.assertIn("恢复目录：restored", summary)
+        self.assertIn("文件数：3", summary)
+        self.assertIn("目标盘剩余空间：4096 字节（看起来足够）", summary)
+
+    def test_v4_restore_requires_authenticated_preflight_before_confirmation(self) -> None:
+        plan = SimpleNamespace(
+            action="v4-open",
+            argv=("hse2", "v4-open", "--input", "archive.hse2", "--output-dir", "restored"),
+            secret_inputs=("view-password",),
+        )
+        app = SimpleNamespace(_append_log=lambda _text: None)
+        preview = {
+            "input_path": "archive.hse2",
+            "output_dir": "restored",
+            "view_slot": 0,
+            "file_count": 1,
+            "plaintext_bytes": 12,
+            "available_bytes": 1024,
+            "enough_space": True,
+            "output_exists": False,
+        }
+        with patch("high_security_encryptor.hse2_gui_launcher.preview_v4_restore", return_value=preview) as preflight, patch(
+            "high_security_encryptor.hse2_gui_launcher.messagebox.askyesno", return_value=True
+        ) as confirm:
+            accepted = HSE2ExperimentalApp._confirm_v4_action(app, plan)
+
+        self.assertTrue(accepted)
+        preflight.assert_called_once_with(
+            input_path="archive.hse2",
+            password="view-password",
+            output_dir="restored",
+        )
+        self.assertIn("文件数：1", confirm.call_args.args[1])
+
+    def test_v4_restore_preflight_stops_when_target_is_not_safe(self) -> None:
+        plan = SimpleNamespace(
+            action="v4-open",
+            argv=("hse2", "v4-open", "--input", "archive.hse2", "--output-dir", "restored"),
+            secret_inputs=("view-password",),
+        )
+        app = SimpleNamespace(_append_log=lambda _text: None)
+        blocked_preview = {
+            "input_path": "archive.hse2",
+            "output_dir": "restored",
+            "view_slot": 0,
+            "file_count": 1,
+            "plaintext_bytes": 12,
+            "available_bytes": 4,
+            "enough_space": False,
+            "output_exists": False,
+        }
+        with patch("high_security_encryptor.hse2_gui_launcher.preview_v4_restore", return_value=blocked_preview), patch(
+            "high_security_encryptor.hse2_gui_launcher.messagebox.askyesno"
+        ) as confirm, patch("high_security_encryptor.hse2_gui_launcher.messagebox.showerror") as showerror:
+            accepted = HSE2ExperimentalApp._confirm_v4_action(app, plan)
+
+        self.assertFalse(accepted)
+        confirm.assert_not_called()
+        showerror.assert_called_once()
+
     def test_launcher_symbols_import_without_opening_window(self) -> None:
         self.assertIsNotNone(hse2_gui_launcher)
         self.assertTrue(callable(main))

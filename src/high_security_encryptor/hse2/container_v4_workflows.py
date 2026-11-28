@@ -257,6 +257,47 @@ def restore_v4_archive(
             shutil.rmtree(stage, ignore_errors=True)
 
 
+def preview_v4_restore(
+    *, input_path: str | Path, password: str, output_dir: str | Path,
+) -> dict[str, object]:
+    """Authenticate v4 restore metadata and estimate the target without writing plaintext."""
+
+    target = Path(output_dir)
+    with V4ContainerReader(input_path) as reader:
+        slot, root_key = unlock_v4_credentials(
+            password, reader.header.credential_slots,
+            capacity_records=reader.header.capacity_records,
+        )
+        descriptor = open_v4_descriptor(
+            view_root_key=root_key, slot=slot,
+            capacity_records=reader.header.capacity_records,
+            region=reader.read_descriptor(slot),
+        )
+        files = _validate_restored_view(descriptor, slot)
+
+    existing_parent = target.expanduser().parent
+    while not existing_parent.exists() and existing_parent != existing_parent.parent:
+        existing_parent = existing_parent.parent
+    try:
+        available_bytes = shutil.disk_usage(existing_parent).free if existing_parent.exists() else None
+    except OSError:
+        available_bytes = None
+    plaintext_bytes = sum(size for _path, size, _indices in files)
+    enough_space = None if available_bytes is None else available_bytes >= plaintext_bytes
+    return {
+        "command": "hse2 v4-preview",
+        "format_version": 4,
+        "input_path": str(Path(input_path)),
+        "view_slot": slot,
+        "file_count": len(files),
+        "plaintext_bytes": plaintext_bytes,
+        "output_dir": str(target),
+        "output_exists": target.exists(),
+        "available_bytes": available_bytes,
+        "enough_space": enough_space,
+    }
+
+
 def replace_v4_view(
     *, input_path: str | Path, output_path: str | Path, password: str,
     view_files: Sequence[tuple[str, str | Path]], overwrite: bool = False,

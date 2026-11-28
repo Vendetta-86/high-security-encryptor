@@ -8,6 +8,7 @@ from high_security_encryptor.hse2.container_v4_descriptor import V4ViewDescripto
 from high_security_encryptor.hse2.container_v4_workflows import (
     _validate_restored_view,
     create_v4_archive,
+    preview_v4_restore,
     replace_v4_view,
     restore_v4_archive,
 )
@@ -50,6 +51,23 @@ class HSE2V4WorkflowTests(unittest.TestCase):
                 ),
                 capacity_records=2,
             )
+
+            preview = preview_v4_restore(
+                input_path=container,
+                password="primary credential",  # pragma: allowlist secret
+                output_dir=root / "preview-output",
+            )
+            self.assertEqual(preview["file_count"], 1)
+            self.assertEqual(preview["plaintext_bytes"], len(primary_source.read_bytes()))
+            self.assertFalse(preview["output_exists"])
+            self.assertTrue(preview["enough_space"])
+            self.assertFalse((root / "preview-output").exists())
+            existing_preview = preview_v4_restore(
+                input_path=container,
+                password="primary credential",  # pragma: allowlist secret
+                output_dir=root,
+            )
+            self.assertTrue(existing_preview["output_exists"])
 
             primary_output = root / "primary-output"
             restore_v4_archive(input_path=container, password="primary credential",  # pragma: allowlist secret
