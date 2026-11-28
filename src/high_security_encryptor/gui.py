@@ -2520,6 +2520,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
                             context.report_progress,
                             context.check_cancelled,
                             context.report_item_completed,
+                            context.report_item_failed,
                         )
                     ):
                         result = invoke_cli_command(args)

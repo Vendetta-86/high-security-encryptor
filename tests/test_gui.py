@@ -101,6 +101,7 @@ class GuiTests(unittest.TestCase):
             context = SimpleNamespace(
                 report_progress=Mock(),
                 report_item_completed=Mock(),
+                report_item_failed=Mock(),
                 check_cancelled=Mock(),
             )
             with patch("high_security_encryptor.gui.invoke_cli_command") as invoke:

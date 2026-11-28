@@ -25,6 +25,31 @@ from high_security_encryptor.job_controller import JobCancellationRequested
 
 
 class BatchWorkflowTests(unittest.TestCase):
+    def test_failed_batch_item_is_classified_without_exception_text(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            source = temp_root / "good.txt"
+            missing_source = temp_root / "missing.txt"
+            source.write_text("alpha", encoding="utf-8")
+            failed: list[tuple[str, str]] = []
+            hooks = BatchJobHooks(
+                report_progress=lambda _count, _name: None,
+                check_cancelled=lambda: None,
+                report_item_completed=lambda _count, _name: None,
+                report_item_failed=lambda name, error: failed.append((name, error)),
+            )
+
+            with self.assertRaises(FileNotFoundError):
+                with batch_job_hooks(hooks):
+                    encrypt_batch_files(
+                        [source, missing_source],
+                        {source: "pw-a", missing_source: "pw-b"},
+                        metadata_password="meta-secret",
+                        output_dir=temp_root / "out",
+                    )
+
+            self.assertEqual(failed, [("missing.txt", "FileNotFoundError")])
+
     def test_batch_cancellation_at_item_boundary_keeps_completed_output(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_root = Path(temp_dir)

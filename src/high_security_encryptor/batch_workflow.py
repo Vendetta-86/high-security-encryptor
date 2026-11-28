@@ -15,7 +15,7 @@ from .batch_artifacts import (
     write_template_artifact,
 )
 from .batch_binding import BatchBinding
-from .batch_job_hooks import report_batch_checkpoint, report_batch_completion
+from .batch_job_hooks import report_batch_checkpoint, report_batch_completion, report_batch_failure
 from .batch_payloads import PasswordRecord
 from .batch_workflow_inputs import (
     get_encrypted_target_path,
@@ -71,43 +71,47 @@ def encrypt_batch_files(
 
     for source_path in normalized_sources:
         report_batch_checkpoint(len(encrypted_files), source_path.name)
-        if not source_path.exists():
-            raise FileNotFoundError(source_path)
-        file_password = resolve_top_level_password(passwords_by_source, source_path)
-        if source_path.is_dir():
-            individually_encrypted_relative_paths = normalized_folder_selection.get(str(source_path), [])
-            inner_passwords = resolve_inner_passwords(
-                passwords_by_source,
-                source_path,
-                individually_encrypted_relative_paths,
-            )
-            target_path = get_folder_package_target_path(source_path, destination_dir)
-            folder_package = package_folder_to_encrypted_archive(
-                source_path,
-                target_path,
-                folder_password=file_password,
-                metadata_password=metadata_password,
-                individually_encrypted_relative_paths=individually_encrypted_relative_paths,
-                inner_passwords_by_relative_path=inner_passwords,
-                write_internal_password_table=write_internal_password_tables,
-            )
-            folder_packages.append(folder_package)
-        elif source_path.is_file():
-            target_path = get_encrypted_target_path(source_path, destination_dir)
-            encrypt_file_streaming(source_path, target_path, file_password)
-        else:
-            raise FileNotFoundError(source_path)
+        try:
+            if not source_path.exists():
+                raise FileNotFoundError(source_path)
+            file_password = resolve_top_level_password(passwords_by_source, source_path)
+            if source_path.is_dir():
+                individually_encrypted_relative_paths = normalized_folder_selection.get(str(source_path), [])
+                inner_passwords = resolve_inner_passwords(
+                    passwords_by_source,
+                    source_path,
+                    individually_encrypted_relative_paths,
+                )
+                target_path = get_folder_package_target_path(source_path, destination_dir)
+                folder_package = package_folder_to_encrypted_archive(
+                    source_path,
+                    target_path,
+                    folder_password=file_password,
+                    metadata_password=metadata_password,
+                    individually_encrypted_relative_paths=individually_encrypted_relative_paths,
+                    inner_passwords_by_relative_path=inner_passwords,
+                    write_internal_password_table=write_internal_password_tables,
+                )
+                folder_packages.append(folder_package)
+            elif source_path.is_file():
+                target_path = get_encrypted_target_path(source_path, destination_dir)
+                encrypt_file_streaming(source_path, target_path, file_password)
+            else:
+                raise FileNotFoundError(source_path)
 
-        encrypted_files.append(target_path)
-        encrypted_names.append(target_path.name)
-        source_names.append(source_path.name)
-        password_records.append(
-            PasswordRecord(
-                source_name=source_path.name,
-                encrypted_name=target_path.name,
-                password=file_password,
+            encrypted_files.append(target_path)
+            encrypted_names.append(target_path.name)
+            source_names.append(source_path.name)
+            password_records.append(
+                PasswordRecord(
+                    source_name=source_path.name,
+                    encrypted_name=target_path.name,
+                    password=file_password,
+                )
             )
-        )
+        except Exception as exc:
+            report_batch_failure(source_path.name, type(exc).__name__)
+            raise
         report_batch_completion(len(encrypted_files), source_path.name)
 
     manifest_path = Path(manifest_path) if manifest_path is not None else destination_dir / "batch_manifest.hsm"

@@ -29,6 +29,24 @@ class JobControllerTests(unittest.TestCase):
         finally:
             controller.shutdown()
 
+    def test_failed_item_result_keeps_only_basename_and_error_class(self) -> None:
+        controller = JobController()
+
+        def fail_item(context) -> None:
+            context.report_item_failed(r"C:\private\source.txt", "FileNotFoundError")
+            raise FileNotFoundError("secret path details")
+
+        try:
+            job_id = controller.submit("batch", fail_item)
+            result = controller.wait_for_terminal(job_id, timeout=5)
+            self.assertEqual(result.state, JobState.FAILED)
+            self.assertEqual(result.item_results[0].name, "source.txt")
+            self.assertEqual(result.item_results[0].state, "失败（FileNotFoundError）")
+            self.assertNotIn("private", repr(result.item_results))
+            self.assertNotIn("secret path details", result.message)
+        finally:
+            controller.shutdown()
+
     def test_runs_jobs_serially_and_keeps_progress_snapshots_in_memory(self) -> None:
         controller = JobController()
         order: list[str] = []

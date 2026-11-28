@@ -62,6 +62,7 @@ class JobContext:
     cancel_event: threading.Event
     _report_progress: Callable[[int, str], None] = field(repr=False)
     _report_item_completed: Callable[[int, str], None] = field(repr=False)
+    _report_item_failed: Callable[[str, str], None] = field(repr=False)
 
     def check_cancelled(self) -> None:
         if self.cancel_event.is_set():
@@ -78,6 +79,14 @@ class JobContext:
         basename = item_name.replace("\\", "/").rsplit("/", 1)[-1]
         safe_label = "".join(character for character in basename if character.isprintable())[:160]
         self._report_item_completed(max(0, completed_items), safe_label)
+
+    def report_item_failed(self, item_name: str, error_type: str) -> None:
+        """Record a failed item without retaining exception text or full paths."""
+
+        basename = item_name.replace("\\", "/").rsplit("/", 1)[-1]
+        safe_label = "".join(character for character in basename if character.isprintable())[:160]
+        safe_error = "".join(character for character in error_type if character.isalnum() or character == "_")[:80]
+        self._report_item_failed(safe_label, safe_error or "Error")
 
 
 JobOperation = Callable[[JobContext], str | None]
@@ -236,6 +245,18 @@ class JobController:
             listener = job.listener
         self._notify_snapshot(snapshot, listener)
 
+    def _report_item_failed(self, job_id: str, item_name: str, error_type: str) -> None:
+        with self._condition:
+            job = self._jobs[job_id]
+            if job.state in TERMINAL_JOB_STATES:
+                return
+            job.current_item = item_name
+            job.item_results.append(JobItemResult(name=item_name, state=f"失败（{error_type}）"))
+            del job.item_results[:-30]
+            snapshot = job.snapshot()
+            listener = job.listener
+        self._notify_snapshot(snapshot, listener)
+
     def _run(self) -> None:
         while True:
             with self._condition:
@@ -257,6 +278,11 @@ class JobController:
                         job_id,
                         completed,
                         label,
+                    ),
+                    _report_item_failed=lambda label, error_type: self._report_item_failed(
+                        job_id,
+                        label,
+                        error_type,
                     ),
                 )
                 snapshot = job.snapshot()

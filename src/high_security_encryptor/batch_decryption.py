@@ -12,7 +12,7 @@ from .batch_artifacts import (
     load_template_artifact,
 )
 from .batch_binding import BatchBinding
-from .batch_job_hooks import report_batch_checkpoint, report_batch_completion
+from .batch_job_hooks import report_batch_checkpoint, report_batch_completion, report_batch_failure
 from .batch_decryption_inputs import (
     build_top_level_password_mapping,
     derive_plain_file_output_name,
@@ -111,36 +111,40 @@ def decrypt_batch_files(
 
     for encrypted_path in normalized_encrypted_files:
         report_batch_checkpoint(len(decrypted_files) + len(decrypted_folder_packages), encrypted_path.name)
-        if not encrypted_path.is_file():
-            raise FileNotFoundError(encrypted_path)
-        encrypted_name = encrypted_path.name
         try:
-            password = top_level_passwords[encrypted_name]
-        except KeyError as exc:
-            raise KeyError(f"missing password for encrypted file: {encrypted_name}") from exc
+            if not encrypted_path.is_file():
+                raise FileNotFoundError(encrypted_path)
+            encrypted_name = encrypted_path.name
+            try:
+                password = top_level_passwords[encrypted_name]
+            except KeyError as exc:
+                raise KeyError(f"missing password for encrypted file: {encrypted_name}") from exc
 
-        if encrypted_name.endswith(".zip.hse"):
-            folder_output_dir = destination_dir / encrypted_path.stem[:-4]
-            folder_result = decrypt_folder_archive(
-                encrypted_path,
-                folder_output_dir,
-                folder_password=password,
-                metadata_password=metadata_password,
-                auto_decrypt_inner_files=auto_decrypt_folder_inner_files,
-                internal_runtime_password_plan=folder_runtime_plans.get(encrypted_name),
-                password_resolver=password_resolver,
-                inner_password_overrides=folder_overrides.get(encrypted_name, {}),
-            )
-            decrypted_folder_packages.append(folder_result)
-        else:
-            decrypted_path = destination_dir / derive_plain_file_output_name(encrypted_name)
-            decrypt_file_streaming(encrypted_path, decrypted_path, password)
-            decrypted_files.append(
-                DecryptedTopLevelFile(
-                    encrypted_path=encrypted_path,
-                    decrypted_path=decrypted_path,
+            if encrypted_name.endswith(".zip.hse"):
+                folder_output_dir = destination_dir / encrypted_path.stem[:-4]
+                folder_result = decrypt_folder_archive(
+                    encrypted_path,
+                    folder_output_dir,
+                    folder_password=password,
+                    metadata_password=metadata_password,
+                    auto_decrypt_inner_files=auto_decrypt_folder_inner_files,
+                    internal_runtime_password_plan=folder_runtime_plans.get(encrypted_name),
+                    password_resolver=password_resolver,
+                    inner_password_overrides=folder_overrides.get(encrypted_name, {}),
                 )
-            )
+                decrypted_folder_packages.append(folder_result)
+            else:
+                decrypted_path = destination_dir / derive_plain_file_output_name(encrypted_name)
+                decrypt_file_streaming(encrypted_path, decrypted_path, password)
+                decrypted_files.append(
+                    DecryptedTopLevelFile(
+                        encrypted_path=encrypted_path,
+                        decrypted_path=decrypted_path,
+                    )
+                )
+        except Exception as exc:
+            report_batch_failure(encrypted_path.name, type(exc).__name__)
+            raise
         report_batch_completion(len(decrypted_files) + len(decrypted_folder_packages), encrypted_path.name)
 
     return BatchDecryptionResult(

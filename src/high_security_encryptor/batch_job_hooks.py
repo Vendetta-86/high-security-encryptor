@@ -13,6 +13,7 @@ class BatchJobHooks:
     report_progress: Callable[[int, str], None]
     check_cancelled: Callable[[], None]
     report_item_completed: Callable[[int, str], None] | None = None
+    report_item_failed: Callable[[str, str], None] | None = None
 
 
 _ACTIVE_HOOKS: ContextVar[BatchJobHooks | None] = ContextVar("hse_batch_job_hooks", default=None)
@@ -46,3 +47,11 @@ def report_batch_completion(completed_items: int, current_item: str) -> None:
             hooks.report_progress(completed_items, current_item)
         else:
             hooks.report_item_completed(completed_items, current_item)
+
+
+def report_batch_failure(current_item: str, error_type: str) -> None:
+    """Record only the failed item's basename and exception class name."""
+
+    hooks = _ACTIVE_HOOKS.get()
+    if hooks is not None and hooks.report_item_failed is not None:
+        hooks.report_item_failed(current_item, error_type)

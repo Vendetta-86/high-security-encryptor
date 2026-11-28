@@ -7,7 +7,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 
 from .batch_artifacts import write_manifest_artifact, write_password_table_artifact, write_template_artifact
-from .batch_job_hooks import report_batch_checkpoint, report_batch_completion
+from .batch_job_hooks import report_batch_checkpoint, report_batch_completion, report_batch_failure
 from .batch_payloads import PasswordRecord
 from .batch_workflow_inputs import (
     normalize_folder_selection_mapping,
@@ -90,80 +90,92 @@ def encrypt_batch_bundle(
         records: list[PasswordRecord] = []
 
         for index, source_path in enumerate(normalized_sources, start=1):
-            if not source_path.exists():
-                raise FileNotFoundError(source_path)
+            try:
+                if not source_path.exists():
+                    raise FileNotFoundError(source_path)
 
-            staged_name = f"{index:03d}_{source_path.name}"
-            staged_source = staging_root / staged_name
-            top_level_password = resolve_top_level_password(passwords_by_source, source_path)
+                staged_name = f"{index:03d}_{source_path.name}"
+                staged_source = staging_root / staged_name
+                top_level_password = resolve_top_level_password(passwords_by_source, source_path)
 
-            if source_path.is_dir():
-                shutil.copytree(source_path, staged_source)
-                selected_relative_paths = normalize_relative_path_list(
-                    source_path,
-                    normalized_folder_selection.get(str(source_path), []),
-                )
-                selected_inner_passwords = resolve_inner_passwords(
-                    passwords_by_source,
-                    source_path,
-                    selected_relative_paths,
-                )
-                for staged_file in sorted(path for path in staged_source.rglob("*") if path.is_file()):
-                    original_relative_path = staged_file.relative_to(staged_source).as_posix()
-                    bundle_relative_path = (PurePosixPath(staged_name) / original_relative_path).as_posix()
-                    file_password = selected_inner_passwords.get(original_relative_path, top_level_password)
+                if source_path.is_dir():
+                    shutil.copytree(source_path, staged_source)
+                    selected_relative_paths = normalize_relative_path_list(
+                        source_path,
+                        normalized_folder_selection.get(str(source_path), []),
+                    )
+                    selected_inner_passwords = resolve_inner_passwords(
+                        passwords_by_source,
+                        source_path,
+                        selected_relative_paths,
+                    )
+                    for staged_file in sorted(path for path in staged_source.rglob("*") if path.is_file()):
+                        original_relative_path = staged_file.relative_to(staged_source).as_posix()
+                        bundle_relative_path = (PurePosixPath(staged_name) / original_relative_path).as_posix()
+                        file_password = selected_inner_passwords.get(original_relative_path, top_level_password)
+                        _append_bundle_record(
+                            bundle_relative_path,
+                            file_password,
+                            relative_passwords,
+                            source_names,
+                            encrypted_names,
+                            records,
+                        )
+                elif source_path.is_file():
+                    shutil.copy2(source_path, staged_source)
                     _append_bundle_record(
-                        bundle_relative_path,
-                        file_password,
+                        staged_name,
+                        top_level_password,
                         relative_passwords,
                         source_names,
                         encrypted_names,
                         records,
                     )
-            elif source_path.is_file():
-                shutil.copy2(source_path, staged_source)
-                _append_bundle_record(
-                    staged_name,
-                    top_level_password,
-                    relative_passwords,
-                    source_names,
-                    encrypted_names,
-                    records,
-                )
-            else:
-                raise FileNotFoundError(source_path)
-        folder_package = package_folder_to_encrypted_archive(
-            staging_root,
-            target_bundle_path,
-            folder_password=main_password,
-            metadata_password=effective_metadata_password,
-            individually_encrypted_relative_paths=list(relative_passwords),
-            inner_passwords_by_relative_path=relative_passwords,
-            write_internal_password_table=write_internal_password_tables,
-        )
+                else:
+                    raise FileNotFoundError(source_path)
+            except Exception as exc:
+                report_batch_failure(source_path.name, type(exc).__name__)
+                raise
+        try:
+            folder_package = package_folder_to_encrypted_archive(
+                staging_root,
+                target_bundle_path,
+                folder_password=main_password,
+                metadata_password=effective_metadata_password,
+                individually_encrypted_relative_paths=list(relative_passwords),
+                inner_passwords_by_relative_path=relative_passwords,
+                write_internal_password_table=write_internal_password_tables,
+            )
+        except Exception as exc:
+            report_batch_failure(target_bundle_path.name, type(exc).__name__)
+            raise
 
-    external_manifest_path = _write_external_manifest(
-        manifest_path,
-        encrypted_names,
-        effective_metadata_password,
-        folder_package,
-    )
-    external_password_table_path = _write_external_password_table(
-        password_table_path,
-        records,
-        encrypted_names,
-        effective_metadata_password,
-        target_bundle_path,
-        folder_package,
-        write_password_table,
-    )
-    external_template_path = _write_external_template(
-        template_path,
-        source_names,
-        encrypted_names,
-        effective_metadata_password,
-        folder_package,
-    )
+    try:
+        external_manifest_path = _write_external_manifest(
+            manifest_path,
+            encrypted_names,
+            effective_metadata_password,
+            folder_package,
+        )
+        external_password_table_path = _write_external_password_table(
+            password_table_path,
+            records,
+            encrypted_names,
+            effective_metadata_password,
+            target_bundle_path,
+            folder_package,
+            write_password_table,
+        )
+        external_template_path = _write_external_template(
+            template_path,
+            source_names,
+            encrypted_names,
+            effective_metadata_password,
+            folder_package,
+        )
+    except Exception as exc:
+        report_batch_failure(target_bundle_path.name, type(exc).__name__)
+        raise
 
     report_batch_completion(1, target_bundle_path.name)
 
