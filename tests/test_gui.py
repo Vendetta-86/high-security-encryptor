@@ -21,9 +21,11 @@ from high_security_encryptor.gui import (
     build_file_decryption_config_plan,
     build_file_encryption_config_payload,
     build_file_encryption_config_plan,
+    build_quick_action_plan,
     build_validation_result_guidance,
     build_batch_args,
     build_quick_task_guidance,
+    format_quick_action_plan,
     build_init_example_args,
     build_validate_config_args,
     choose_multi_file_workflow,
@@ -121,6 +123,65 @@ class GuiTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_quick_task_guidance("unknown")
 
+    def test_quick_action_plan_shows_non_overwriting_file_destination_and_space(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "notes.txt"
+            source.write_bytes(b"example")
+
+            plan = build_quick_action_plan("encrypt", source)
+            summary = format_quick_action_plan(plan)
+
+            self.assertEqual(plan.source_path, source)
+            self.assertEqual(plan.output_path, source.with_name("notes.txt.hse"))
+            self.assertEqual(plan.source_size_bytes, len(b"example"))
+            self.assertIsNotNone(plan.available_bytes)
+            self.assertIn("预计输出：", summary)
+            self.assertIn("来源大小：7 B", summary)
+            self.assertIn("不会覆盖来源", summary)
+
+    def test_quick_action_plan_selects_new_destination_when_output_exists(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "notes.txt"
+            source.write_bytes(b"example")
+            source.with_name("notes.txt.hse").write_bytes(b"existing")
+
+            plan = build_quick_action_plan("encrypt", source)
+
+            self.assertEqual(plan.output_path, source.with_name("notes.txt (1).hse"))
+            self.assertTrue(source.exists())
+
+    def test_quick_action_plan_does_not_scan_folder_for_size(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "folder"
+            source.mkdir()
+            (source / "file.txt").write_bytes(b"example")
+
+            plan = build_quick_action_plan("encrypt", source)
+            summary = format_quick_action_plan(plan)
+
+            self.assertIsNone(plan.source_size_bytes)
+            self.assertIn("不统计总大小", summary)
+
+    def test_cancelled_quick_preflight_does_not_start_worker(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "notes.txt"
+            source.write_bytes(b"example")
+            app = SimpleNamespace(
+                _is_busy=False,
+                quick_action=SimpleNamespace(get=lambda: QUICK_ACTION_LABELS["encrypt"]),
+                quick_source=SimpleNamespace(get=lambda: str(source)),
+                quick_password=SimpleNamespace(get=lambda: "secret"),
+                quick_password_confirm=SimpleNamespace(get=lambda: "secret"),
+                _append_log=Mock(),
+            )
+            with patch("high_security_encryptor.gui.messagebox.askyesno", return_value=False), patch(
+                "high_security_encryptor.gui.threading.Thread"
+            ) as thread:
+                HighSecurityEncryptorApp._run_quick(app)
+
+            thread.assert_not_called()
+            app._append_log.assert_called_once_with("已取消；尚未开始处理文件。\n\n")
+
     def test_quick_guidance_refreshes_when_task_changes(self) -> None:
         label = Mock()
         app = SimpleNamespace(
@@ -138,6 +199,7 @@ class GuiTests(unittest.TestCase):
         self.assertTrue((base_dir / "docs" / "beginner" / "folder-practice.md").is_file())
         self.assertTrue((base_dir / "docs" / "beginner" / "config-practice.md").is_file())
         self.assertTrue((base_dir / "docs" / "beginner" / "password-practice.md").is_file())
+        self.assertTrue((base_dir / "docs" / "beginner" / "glossary.md").is_file())
         self.assertTrue((base_dir / "examples" / "beginner_encrypt_config.json").is_file())
         self.assertTrue((base_dir / "examples" / "beginner_multi_file_encrypt_config.json").is_file())
 
@@ -146,10 +208,12 @@ class GuiTests(unittest.TestCase):
         expected_paths = [
             base_dir / "docs" / "beginner_gui_usage.md",
             base_dir / "examples",
+            base_dir / "docs" / "beginner" / "glossary.md",
         ]
         with patch("high_security_encryptor.gui.open_path_in_file_manager") as open_resource:
             HighSecurityEncryptorApp._open_beginner_guide(None)
             HighSecurityEncryptorApp._open_beginner_examples(None)
+            HighSecurityEncryptorApp._open_beginner_glossary(None)
         self.assertEqual([call.args[0] for call in open_resource.call_args_list], expected_paths)
 
     def test_resource_opener_uses_windows_file_association(self) -> None:
@@ -282,6 +346,7 @@ class GuiTests(unittest.TestCase):
         self.assertIn("folder-practice.md", HELP_TEXT)
         self.assertIn("config-practice.md", HELP_TEXT)
         self.assertIn("password-practice.md", HELP_TEXT)
+        self.assertIn("glossary.md", HELP_TEXT)
         self.assertIn("出现警告后退出检查", HELP_TEXT)
 
     def test_help_text_mentions_removable_storage_encryption(self) -> None:

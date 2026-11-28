@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sys
 import threading
 import tkinter as tk
@@ -80,7 +81,7 @@ START_TASK_GROUPS = (
     ),
     (
         "检查与学习",
-        "创建配置示例、运行前检查配置，或打开随包教程和术语说明。",
+        "创建配置示例、运行前检查配置，或查看教程和术语解释。",
         (("validate", "检查配置"), ("examples", "生成示例"), ("help", "查看教程")),
     ),
     (
@@ -128,7 +129,7 @@ HELP_TEXT = """使用说明
 
 开始页提供单文件/文件夹加密解密、多文件配置、移动存储、配置检查、教程和 HSE2 高级功能的入口。你可以按想完成的任务选择，不需要先记住页面名称。
 
-新手材料：先看 docs/beginner/README.md。单文件/文件夹练习见 docs/beginner/first-run.md 和 docs/beginner/folder-practice.md；配置生成与检查跟练见 docs/beginner/config-practice.md；单独文件口令练习见 docs/beginner/password-practice.md；GUI 详细说明见 docs/beginner_gui_usage.md，配置示例见 examples/beginner_encrypt_config.json 和 examples/beginner_multi_file_encrypt_config.json。
+新手材料：先看 docs/beginner/README.md。术语含义见 docs/beginner/glossary.md。单文件/文件夹练习见 docs/beginner/first-run.md 和 docs/beginner/folder-practice.md；配置生成与检查跟练见 docs/beginner/config-practice.md；单独文件口令练习见 docs/beginner/password-practice.md；GUI 详细说明见 docs/beginner_gui_usage.md，配置示例见 examples/beginner_encrypt_config.json 和 examples/beginner_multi_file_encrypt_config.json。
 
 快速使用
 适合临时、紧急、单次处理。选择文件或文件夹，或者把文件/文件夹直接拖进路径框，输入密码，点击“一键开始”。不需要写 JSON 配置。
@@ -198,6 +199,76 @@ class QuickActionResult:
     action: str
     output_path: Path
     detail: str
+
+
+@dataclass(frozen=True)
+class QuickActionPlan:
+    """Read-only destination and capacity estimate for one quick action."""
+
+    action: str
+    source_path: Path
+    output_path: Path
+    source_size_bytes: int | None
+    available_bytes: int | None
+
+
+def build_quick_action_plan(action: str, source_path: str | Path) -> QuickActionPlan:
+    """Describe the quick action's selected output without creating files."""
+
+    normalized_action = _require_choice(action, QUICK_ACTIONS, "请选择加密或解密。", QUICK_ACTION_LABELS)
+    source = Path(source_path)
+    if not source.exists():
+        raise FileNotFoundError(source)
+    if normalized_action == "encrypt":
+        if source.is_dir():
+            proposed_output = get_folder_package_target_path(source)
+        elif source.is_file():
+            proposed_output = get_encrypted_target_path(source)
+        else:
+            raise ValueError("请选择文件或文件夹。")
+    elif source.name.endswith(".zip.hse"):
+        proposed_output = source.with_name(f"{source.name[:-8]}_decrypted")
+    elif source.name.endswith(".hse"):
+        proposed_output = source.with_name(source.name[:-4])
+    else:
+        raise ValueError("快速解密请选择 .hse 或 .zip.hse 文件。")
+
+    output = make_available_path(proposed_output)
+    available_bytes = None
+    try:
+        available_bytes = shutil.disk_usage(output.parent).free
+    except OSError:
+        pass
+    source_size = None if source.is_dir() else source.stat().st_size
+    return QuickActionPlan(
+        action=normalized_action,
+        source_path=source,
+        output_path=output,
+        source_size_bytes=source_size,
+        available_bytes=available_bytes,
+    )
+
+
+def format_quick_action_plan(plan: QuickActionPlan) -> str:
+    """Render a short preflight summary, avoiding false precision about output size."""
+
+    action_name = QUICK_ACTION_LABELS[plan.action]
+    details = [
+        f"操作：{action_name}",
+        f"来源：{plan.source_path}",
+        f"预计输出：{plan.output_path}",
+        (
+            f"来源大小：{format_size_bytes(plan.source_size_bytes)}（解密后的实际大小可能不同）"
+            if plan.source_size_bytes is not None
+            else "来源大小：文件夹；为避免预检时扫描大量文件，此处不统计总大小。"
+        ),
+    ]
+    if plan.available_bytes is None:
+        details.append("目标磁盘剩余空间：暂时无法读取")
+    else:
+        details.append(f"目标磁盘剩余空间：{format_size_bytes(plan.available_bytes)}（执行时可能变化）")
+    details.append("开始时会再次检查重名，必要时换用新名称；不会覆盖来源。文件夹包内部冲突会在校验后拒绝。")
+    return "\n".join(details)
 
 
 @dataclass(frozen=True)
@@ -1386,6 +1457,12 @@ class HighSecurityEncryptorApp(ttk.Frame):
         except OSError as exc:
             messagebox.showerror("打开失败", f"无法打开示例文件夹：{exc}")
 
+    def _open_beginner_glossary(self) -> None:
+        try:
+            open_path_in_file_manager(get_gui_resource_base_dir() / "docs" / "beginner" / "glossary.md")
+        except OSError as exc:
+            messagebox.showerror("打开失败", f"无法打开术语表：{exc}")
+
     def _build_help_tab(self, notebook: ttk.Notebook) -> None:
         frame = ttk.Frame(notebook, padding=12)
         notebook.add(frame, text="说明")
@@ -1396,6 +1473,10 @@ class HighSecurityEncryptorApp(ttk.Frame):
         action_row.grid(row=0, column=0, sticky="ew", pady=(0, 8))
         ttk.Button(action_row, text="打开新手说明", command=self._open_beginner_guide).pack(side=tk.LEFT)
         ttk.Button(action_row, text="打开示例文件夹", command=self._open_beginner_examples).pack(
+            side=tk.LEFT,
+            padx=(8, 0),
+        )
+        ttk.Button(action_row, text="打开术语表", command=self._open_beginner_glossary).pack(
             side=tk.LEFT,
             padx=(8, 0),
         )
@@ -2044,6 +2125,15 @@ class HighSecurityEncryptorApp(ttk.Frame):
             ):
                 self._open_encrypt_multi_file_setup([source_path], main_password=password)
                 return
+
+        try:
+            plan = build_quick_action_plan(action, source_path)
+        except (OSError, ValueError) as exc:
+            self._show_input_error(ValueError(str(exc)))
+            return
+        if not messagebox.askyesno("确认操作计划", format_quick_action_plan(plan)):
+            self._append_log("已取消；尚未开始处理文件。\n\n")
+            return
 
         self._is_busy = True
         self._append_log(f"快速{QUICK_ACTION_LABELS[action]}：{source_path}\n")
