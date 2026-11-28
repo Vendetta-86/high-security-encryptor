@@ -57,6 +57,76 @@ from high_security_encryptor.removable_bitlocker import (
 
 
 class GuiTests(unittest.TestCase):
+    def test_close_requests_cooperative_cancel_for_every_queued_job(self) -> None:
+        controller = Mock()
+        finish_close = Mock()
+        app = SimpleNamespace(
+            _is_busy=True,
+            _active_job_id="active",
+            _close_requested=False,
+            _queue_job_ids=["active", "queued"],
+            _job_controller=controller,
+            _finish_close_when_idle=finish_close,
+            after=Mock(),
+            master=Mock(),
+        )
+
+        HighSecurityEncryptorApp._close_app(app)
+
+        self.assertTrue(app._close_requested)
+        controller.cancel.assert_has_calls([unittest.mock.call("active"), unittest.mock.call("queued")])
+        self.assertEqual(controller.cancel.call_count, 2)
+        app.after.assert_called_once_with(100, finish_close)
+        controller.shutdown.assert_not_called()
+        app.master.destroy.assert_not_called()
+
+    def test_close_waits_for_active_job_terminal_state_before_destroying(self) -> None:
+        running = JobSnapshot(
+            job_id="active", title="快速加密", state=JobState.RUNNING, completed_items=0, total_items=1,
+            current_item="source.txt", message="处理中", submitted_at=1.0, finished_at=None,
+        )
+        cancelled = replace(running, state=JobState.CANCELLED, message="已取消", finished_at=2.0)
+        controller = Mock()
+        controller.get.side_effect = [running, cancelled]
+        after = Mock()
+        master = Mock()
+        finish_close = lambda: HighSecurityEncryptorApp._finish_close_when_idle(app)
+        app = SimpleNamespace(
+            _close_requested=True,
+            _queue_job_ids=["active"],
+            _job_controller=controller,
+            _finish_close_when_idle=finish_close,
+            after=after,
+            master=master,
+        )
+
+        HighSecurityEncryptorApp._finish_close_when_idle(app)
+
+        after.assert_called_once_with(100, finish_close)
+        controller.shutdown.assert_not_called()
+        master.destroy.assert_not_called()
+
+        HighSecurityEncryptorApp._finish_close_when_idle(app)
+
+        controller.shutdown.assert_called_once_with(wait=False)
+        master.destroy.assert_called_once_with()
+
+    def test_close_does_not_claim_unsafe_legacy_work_can_be_cancelled(self) -> None:
+        app = SimpleNamespace(
+            _is_busy=True,
+            _active_job_id=None,
+            _job_controller=Mock(),
+            master=Mock(),
+        )
+
+        with patch("high_security_encryptor.gui.messagebox.showinfo") as showinfo:
+            HighSecurityEncryptorApp._close_app(app)
+
+        showinfo.assert_called_once()
+        self.assertIn("安全取消点", showinfo.call_args.args[1])
+        app._job_controller.shutdown.assert_not_called()
+        app.master.destroy.assert_not_called()
+
     def test_batch_config_item_count_supports_file_batches_and_single_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             config_path = Path(temp_dir) / "batch.json"

@@ -125,6 +125,19 @@ with atomic_output_path(target) as staged:
             self.assertEqual(target.read_bytes(), b"old authenticated container")
             self.assertEqual(list(root.glob(f".{target.name}.*.tmp")), [])
 
+    def test_target_created_at_commit_boundary_is_never_overwritten(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            target = root / "archive.hse"
+
+            with self.assertRaises(FileExistsError):
+                with atomic_output_path(target, replace_target=False) as staged:
+                    staged.write_bytes(b"our staged output")
+                    target.write_bytes(b"concurrent writer output")
+
+            self.assertEqual(target.read_bytes(), b"concurrent writer output")
+            self.assertEqual(list(root.glob(f".{target.name}.*.tmp")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

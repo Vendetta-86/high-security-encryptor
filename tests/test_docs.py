@@ -8,6 +8,14 @@ README_PATH = PROJECT_ROOT / "README.md"
 
 
 class DocumentationTests(unittest.TestCase):
+    def test_gui_guide_describes_safe_retry_for_failed_and_partial_jobs(self) -> None:
+        guide = (PROJECT_ROOT / "docs" / "beginner_gui_usage.md").read_text(encoding="utf-8")
+
+        self.assertIn("准备重试选中作业", guide)
+        self.assertIn("只保留尚未成功的输入", guide)
+        self.assertIn("不会自动再次运行失败批次", guide)
+        self.assertIn("已经生成的成功输出会保留", guide)
+
     def test_readme_links_to_existing_docs(self) -> None:
         """README links to local docs should not go stale."""
 
