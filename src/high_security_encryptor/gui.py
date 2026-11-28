@@ -946,6 +946,8 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self._queue_job_ids: list[str] = []
         self._quick_job_sources: dict[str, tuple[str, str]] = {}
         self._failed_quick_sources: dict[str, tuple[str, str]] = {}
+        self._batch_job_sources: dict[str, tuple[str, str]] = {}
+        self._failed_batch_sources: dict[str, tuple[str, str]] = {}
         self._close_requested = False
 
         self.pack(fill=tk.BOTH, expand=True)
@@ -1554,7 +1556,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self.cancel_job_button = ttk.Button(button_row, text="取消当前作业", command=self._cancel_active_job, state=tk.DISABLED)
         self.cancel_job_button.pack(side=tk.RIGHT, padx=(0, 8))
         self.retry_job_button = ttk.Button(
-            button_row, text="重试选中的失败作业", command=self._prepare_quick_retry, state=tk.DISABLED
+            button_row, text="准备重试选中作业", command=self._prepare_quick_retry, state=tk.DISABLED
         )
         self.retry_job_button.pack(side=tk.RIGHT, padx=(0, 8))
 
@@ -2289,6 +2291,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
             if snapshot.job_id in self._queue_job_ids:
                 self._queue_job_ids.remove(snapshot.job_id)
             retry_source = self._quick_job_sources.pop(snapshot.job_id, None)
+            batch_source = self._batch_job_sources.pop(snapshot.job_id, None)
             if snapshot.item_results:
                 for item_result in snapshot.item_results:
                     self._append_log(f"  {item_result.name}：{item_result.state}\n")
@@ -2301,6 +2304,13 @@ class HighSecurityEncryptorApp(ttk.Frame):
                 self.retry_job_button.configure(state=tk.NORMAL)
                 self._append_log(
                     f"{snapshot.message} 选择失败作业后可重新输入密码并确认新计划。\n\n"
+                )
+            elif snapshot.state in {JobState.FAILED, JobState.PARTIAL} and batch_source is not None:
+                self._failed_batch_sources[snapshot.job_id] = batch_source
+                self.retry_job_button.configure(state=tk.NORMAL)
+                self._append_log(
+                    f"{snapshot.message} 可选择该作业恢复配置路径；先仅保留未成功输入，再重新预检并确认批量输出计划。"
+                    "已完成输出会保留，不会保留配置内容或密码。\n\n"
                 )
             else:
                 self._append_log(f"{snapshot.message} 请检查输入文件、密码和目标磁盘空间。\n\n")
@@ -2315,6 +2325,9 @@ class HighSecurityEncryptorApp(ttk.Frame):
         visible_ids = {snapshot.job_id for snapshot in snapshots}
         self._failed_quick_sources = {
             job_id: source for job_id, source in self._failed_quick_sources.items() if job_id in visible_ids
+        }
+        self._failed_batch_sources = {
+            job_id: source for job_id, source in self._failed_batch_sources.items() if job_id in visible_ids
         }
         for job_id in self.job_tree.get_children(""):
             if job_id not in visible_ids:
@@ -2349,7 +2362,9 @@ class HighSecurityEncryptorApp(ttk.Frame):
             completed_items = f" 最近完成：{names}。"
         self.job_detail.set(f"{state}。{detail}{current_item}{completed_items}")
         self.retry_job_button.configure(
-            state=tk.NORMAL if snapshot.job_id in self._failed_quick_sources else tk.DISABLED
+            state=tk.NORMAL
+            if snapshot.job_id in self._failed_quick_sources or snapshot.job_id in self._failed_batch_sources
+            else tk.DISABLED
         )
 
     def _refresh_queue_status(self) -> None:
@@ -2377,17 +2392,32 @@ class HighSecurityEncryptorApp(ttk.Frame):
             return
         job_id = selection[0]
         source = self._failed_quick_sources.pop(job_id, None)
-        if source is None:
+        if source is not None:
+            action, source_path = source
+            self.quick_action.set(QUICK_ACTION_LABELS[action])
+            self.quick_source.set(source_path)
+            self.quick_password.set("")
+            self.quick_password_confirm.set("")
+            self.retry_job_button.configure(state=tk.DISABLED)
+            self._select_main_tab("快速使用")
+            self.quick_password_entry.focus_set()
+            self._append_log("已恢复失败项的操作和来源；请重新输入密码，点击“一键开始”并核对新计划。\n\n")
             return
-        action, source_path = source
-        self.quick_action.set(QUICK_ACTION_LABELS[action])
-        self.quick_source.set(source_path)
-        self.quick_password.set("")
-        self.quick_password_confirm.set("")
-        self.retry_job_button.configure(state=tk.DISABLED)
-        self._select_main_tab("快速使用")
-        self.quick_password_entry.focus_set()
-        self._append_log("已恢复失败项的操作和来源；请重新输入密码，点击“一键开始”并核对新计划。\n\n")
+
+        batch_source = self._failed_batch_sources.get(job_id)
+        if batch_source is None:
+            return
+        command, config_path = batch_source
+        if command == "encrypt-batch":
+            self.encrypt_config.set(config_path)
+            self._select_main_tab("文件加密")
+        else:
+            self.decrypt_config.set(config_path)
+            self._select_main_tab("文件解密")
+        self._append_log(
+            "已恢复失败批量任务的配置文件路径。请先编辑配置，只保留尚未成功的输入并保存；"
+            "再点击对应的开始按钮。程序会重新读取配置、生成全新输出计划并要求确认，不会自动重复处理已成功项目。\n\n"
+        )
 
     def _close_app(self) -> None:
         if self._is_busy and self._active_job_id is None:
@@ -2558,6 +2588,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
                 messagebox.showerror("无法加入队列", str(exc))
                 return
             self._queue_job_ids.append(job_id)
+            self._batch_job_sources[job_id] = (command, _config_path_from_args(args))
             if self._active_job_id is None:
                 self._active_job_id = job_id
             self._is_busy = True

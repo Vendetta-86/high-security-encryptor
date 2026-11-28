@@ -84,6 +84,7 @@ class GuiTests(unittest.TestCase):
             app = SimpleNamespace(
                 _is_busy=False,
                 _queue_job_ids=[],
+                _batch_job_sources={},
                 _active_job_id=None,
                 _queue_job_update=Mock(),
                 _job_controller=controller,
@@ -100,6 +101,7 @@ class GuiTests(unittest.TestCase):
 
             self.assertTrue(app._is_busy)
             self.assertEqual(app._queue_job_ids, ["job-1"])
+            self.assertEqual(app._batch_job_sources, {"job-1": ("encrypt-batch", str(config_path))})
             self.assertEqual(controller.submit.call_args.args[0], "批量加密")
             queued_operation = controller.submit.call_args.args[1]
             submit_kwargs = controller.submit.call_args.kwargs
@@ -275,6 +277,80 @@ class GuiTests(unittest.TestCase):
         confirmation.set.assert_called_once_with("")
         self.assertEqual(app._failed_quick_sources, {"failed-1": ("encrypt", "C:/private/first.hse")})
         retry_button.configure.assert_called_once_with(state="disabled")
+
+    def test_retry_selected_failed_batch_restores_config_for_manual_review(self) -> None:
+        encrypt_config = Mock()
+        select_tab = Mock()
+        append_log = Mock()
+        app = SimpleNamespace(
+            job_tree=SimpleNamespace(selection=lambda: ("failed-batch",)),
+            _failed_quick_sources={},
+            _failed_batch_sources={"failed-batch": ("encrypt-batch", "C:/private/batch.json")},
+            encrypt_config=encrypt_config,
+            _select_main_tab=select_tab,
+            _append_log=append_log,
+        )
+
+        HighSecurityEncryptorApp._prepare_quick_retry(app)
+
+        encrypt_config.set.assert_called_once_with("C:/private/batch.json")
+        select_tab.assert_called_once_with("文件加密")
+        self.assertIn("只保留尚未成功的输入", append_log.call_args.args[0])
+        self.assertIn("全新输出计划", append_log.call_args.args[0])
+        self.assertEqual(
+            app._failed_batch_sources,
+            {"failed-batch": ("encrypt-batch", "C:/private/batch.json")},
+        )
+
+    def test_retry_selected_failed_decrypt_batch_restores_decrypt_tab(self) -> None:
+        app = SimpleNamespace(
+            job_tree=SimpleNamespace(selection=lambda: ("failed-batch",)),
+            _failed_quick_sources={},
+            _failed_batch_sources={"failed-batch": ("decrypt-batch", "C:/private/decrypt.json")},
+            decrypt_config=Mock(),
+            _select_main_tab=Mock(),
+            _append_log=Mock(),
+        )
+
+        HighSecurityEncryptorApp._prepare_quick_retry(app)
+
+        app.decrypt_config.set.assert_called_once_with("C:/private/decrypt.json")
+        app._select_main_tab.assert_called_once_with("文件解密")
+
+    def test_partial_batch_job_retains_only_command_and_config_path_for_retry(self) -> None:
+        snapshot = JobSnapshot(
+            job_id="failed-batch",
+            title="批量加密",
+            state=JobState.PARTIAL,
+            completed_items=1,
+            total_items=2,
+            current_item="second.txt",
+            message="批量任务失败。",
+            submitted_at=1.0,
+            finished_at=2.0,
+        )
+        retry_button = Mock()
+        app = SimpleNamespace(
+            _queue_job_ids=["failed-batch"],
+            _quick_job_sources={},
+            _batch_job_sources={"failed-batch": ("decrypt-batch", "C:/private/decrypt.json")},
+            _failed_batch_sources={},
+            _active_job_id="failed-batch",
+            _is_busy=True,
+            retry_job_button=retry_button,
+            _append_log=Mock(),
+            _refresh_job_history=Mock(),
+            _refresh_queue_status=Mock(),
+        )
+
+        HighSecurityEncryptorApp._show_queue_job_update(app, snapshot)
+
+        self.assertEqual(app._failed_batch_sources, {"failed-batch": ("decrypt-batch", "C:/private/decrypt.json")})
+        self.assertEqual(app._batch_job_sources, {})
+        self.assertFalse(app._is_busy)
+        retry_button.configure.assert_called_once_with(state="normal")
+        self.assertIn("仅保留未成功输入", app._append_log.call_args.args[0])
+        self.assertIn("已完成输出会保留", app._append_log.call_args.args[0])
 
     def test_start_page_lists_core_user_tasks(self) -> None:
         targets = {target for _, _, actions in START_TASK_GROUPS for target, _ in actions}
