@@ -206,6 +206,14 @@ class HSE2GuiTabTests(unittest.TestCase):
             ],
         )
 
+    def test_archive_open_defaults_to_full_validation_before_restore(self) -> None:
+        state = HSE2GuiTabState(
+            action="archive-open", input_path="archive.hse2", output_path="restored",
+            keyfile_path="recovery.key",
+        )
+
+        self.assertIn("--validate-before-open", build_hse2_command_from_tab_state(state))
+
     def test_build_archive_validate_command_from_tab_state(self) -> None:
         argv = build_hse2_command_from_tab_state(
             HSE2GuiTabState(action="archive-validate", input_path="archive.hse2", keyfile_path="recovery.key")

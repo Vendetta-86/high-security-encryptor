@@ -247,7 +247,7 @@ class HSE2GuiTabState:
     archive_chunk_size: int = 1024 * 1024
     archive_pad_last_chunk: bool = False
     archive_validate_after_create: bool = False
-    archive_validate_before_open: bool = False
+    archive_validate_before_open: bool = True
     archive_password: str = field(default="", repr=False)
     archive_password_confirmation: str = field(default="", repr=False)
     access_confirmation_phrase: str = ""
@@ -414,7 +414,7 @@ class HSE2ExperimentalTab(ttk.Frame):
         self.archive_chunk_size = tk.IntVar(value=1024 * 1024)
         self.archive_pad_last_chunk = tk.BooleanVar(value=False)
         self.archive_validate_after_create = tk.BooleanVar(value=True)
-        self.archive_validate_before_open = tk.BooleanVar(value=False)
+        self.archive_validate_before_open = tk.BooleanVar(value=True)
         self.access_confirmation_phrase = tk.StringVar()
         self.primary_file_spec = tk.StringVar()
         self.secondary_file_spec = tk.StringVar()
@@ -715,7 +715,7 @@ class HSE2ExperimentalTab(ttk.Frame):
             ),
             "archive_validate_before_open": ttk.Checkbutton(
                 self._options_frame,
-                text="打开前完整校验归档（避免校验失败时留下部分恢复文件）",
+                text="打开前完整校验归档（默认开启；避免校验失败时留下部分恢复文件，大型归档会更慢）",
                 variable=self.archive_validate_before_open,
             ),
         }
