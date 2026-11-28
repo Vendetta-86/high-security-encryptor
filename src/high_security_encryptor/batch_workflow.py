@@ -15,6 +15,7 @@ from .batch_artifacts import (
     write_template_artifact,
 )
 from .batch_binding import BatchBinding
+from .batch_job_hooks import report_batch_checkpoint, report_batch_completion
 from .batch_payloads import PasswordRecord
 from .batch_workflow_inputs import (
     get_encrypted_target_path,
@@ -69,6 +70,7 @@ def encrypt_batch_files(
     source_names: list[str] = []
 
     for source_path in normalized_sources:
+        report_batch_checkpoint(len(encrypted_files), source_path.name)
         if not source_path.exists():
             raise FileNotFoundError(source_path)
         file_password = resolve_top_level_password(passwords_by_source, source_path)
@@ -106,6 +108,7 @@ def encrypt_batch_files(
                 password=file_password,
             )
         )
+        report_batch_completion(len(encrypted_files), source_path.name)
 
     manifest_path = Path(manifest_path) if manifest_path is not None else destination_dir / "batch_manifest.hsm"
     password_table_path = (

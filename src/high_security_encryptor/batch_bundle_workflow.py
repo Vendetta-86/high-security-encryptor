@@ -7,6 +7,7 @@ from pathlib import Path, PurePosixPath
 import shutil
 
 from .batch_artifacts import write_manifest_artifact, write_password_table_artifact, write_template_artifact
+from .batch_job_hooks import report_batch_checkpoint, report_batch_completion
 from .batch_payloads import PasswordRecord
 from .batch_workflow_inputs import (
     normalize_folder_selection_mapping,
@@ -77,6 +78,8 @@ def encrypt_batch_bundle(
     effective_metadata_password = metadata_password or main_password
     normalized_folder_selection = normalize_folder_selection_mapping(individually_encrypted_files_by_folder or {})
 
+    report_batch_checkpoint(0, target_bundle_path.name)
+
     with secure_temporary_directory(prefix="hse-bundle-") as temp_root:
         staging_root = temp_root / bundle_name
         staging_root.mkdir(parents=True)
@@ -129,7 +132,6 @@ def encrypt_batch_bundle(
                 )
             else:
                 raise FileNotFoundError(source_path)
-
         folder_package = package_folder_to_encrypted_archive(
             staging_root,
             target_bundle_path,
@@ -162,6 +164,8 @@ def encrypt_batch_bundle(
         effective_metadata_password,
         folder_package,
     )
+
+    report_batch_completion(1, target_bundle_path.name)
 
     return BatchBundleEncryptionResult(
         bundle_path=target_bundle_path,

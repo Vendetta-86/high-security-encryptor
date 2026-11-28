@@ -12,6 +12,7 @@ from .batch_artifacts import (
     load_template_artifact,
 )
 from .batch_binding import BatchBinding
+from .batch_job_hooks import report_batch_checkpoint, report_batch_completion
 from .batch_decryption_inputs import (
     build_top_level_password_mapping,
     derive_plain_file_output_name,
@@ -109,6 +110,7 @@ def decrypt_batch_files(
     decrypted_folder_packages: list[FolderDecryptionResult] = []
 
     for encrypted_path in normalized_encrypted_files:
+        report_batch_checkpoint(len(decrypted_files) + len(decrypted_folder_packages), encrypted_path.name)
         if not encrypted_path.is_file():
             raise FileNotFoundError(encrypted_path)
         encrypted_name = encrypted_path.name
@@ -139,6 +141,7 @@ def decrypt_batch_files(
                     decrypted_path=decrypted_path,
                 )
             )
+        report_batch_completion(len(decrypted_files) + len(decrypted_folder_packages), encrypted_path.name)
 
     return BatchDecryptionResult(
         binding=discovered_binding,

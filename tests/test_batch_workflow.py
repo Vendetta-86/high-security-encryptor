@@ -1,4 +1,5 @@
 from pathlib import Path
+import threading
 import sys
 import tempfile
 import unittest
@@ -18,10 +19,46 @@ from high_security_encryptor.batch_artifacts import (
 from high_security_encryptor.batch_binding import BindingValidationError
 from high_security_encryptor.batch_bundle_workflow import encrypt_batch_bundle
 from high_security_encryptor.batch_workflow import encrypt_batch_files, load_batch_sidecars
+from high_security_encryptor.batch_job_hooks import BatchJobHooks, batch_job_hooks
 from high_security_encryptor.folder_decryption import decrypt_folder_archive
+from high_security_encryptor.job_controller import JobCancellationRequested
 
 
 class BatchWorkflowTests(unittest.TestCase):
+    def test_batch_cancellation_at_item_boundary_keeps_completed_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_root = Path(temp_dir)
+            source_a = temp_root / "a.txt"
+            source_b = temp_root / "b.txt"
+            source_a.write_text("alpha", encoding="utf-8")
+            source_b.write_text("beta", encoding="utf-8")
+            cancel_event = threading.Event()
+            progress: list[tuple[int, str]] = []
+
+            def report(completed: int, item: str) -> None:
+                progress.append((completed, item))
+                if completed == 1:
+                    cancel_event.set()
+
+            def check_cancelled() -> None:
+                if cancel_event.is_set():
+                    raise JobCancellationRequested("cancelled")
+
+            output_dir = temp_root / "out"
+            with self.assertRaises(JobCancellationRequested):
+                with batch_job_hooks(BatchJobHooks(report, check_cancelled)):
+                    encrypt_batch_files(
+                        [source_a, source_b],
+                        {source_a: "pw-a", source_b: "pw-b"},
+                        metadata_password="meta-secret",
+                        output_dir=output_dir,
+                    )
+
+            self.assertTrue((output_dir / "a.txt.hse").is_file())
+            self.assertFalse((output_dir / "b.txt.hse").exists())
+            self.assertFalse((output_dir / "batch_manifest.hsm").exists())
+            self.assertEqual(progress, [(0, "a.txt"), (1, "a.txt")])
+
     def test_encrypt_batch_files_outputs_encrypted_files_and_sidecars(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_root = Path(temp_dir)

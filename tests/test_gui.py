@@ -24,6 +24,7 @@ from high_security_encryptor.gui import (
     build_quick_action_plan,
     build_validation_result_guidance,
     build_batch_args,
+    _batch_config_item_count,
     build_quick_task_guidance,
     format_quick_action_plan,
     format_job_snapshot_row,
@@ -54,6 +55,72 @@ from high_security_encryptor.removable_bitlocker import (
 
 
 class GuiTests(unittest.TestCase):
+    def test_batch_config_item_count_supports_file_batches_and_single_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "batch.json"
+            config_path.write_text(json.dumps({"sources": ["a", "b"]}), encoding="utf-8")
+            self.assertEqual(_batch_config_item_count(["encrypt-batch", "--config", str(config_path)]), 2)
+
+            config_path.write_text(
+                json.dumps({"sources": ["a", "b"], "package_as_bundle": True}),
+                encoding="utf-8",
+            )
+            self.assertEqual(_batch_config_item_count(["encrypt-batch", "--config", str(config_path)]), 1)
+
+            config_path.write_text(json.dumps({"encrypted_files": ["a.hse"]}), encoding="utf-8")
+            self.assertEqual(_batch_config_item_count(["decrypt-batch", "--config", str(config_path)]), 1)
+
+    def test_batch_cli_uses_job_queue_hooks_and_reports_command_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "batch.json"
+            config_path.write_text(json.dumps({"sources": ["a.txt", "b.txt"]}), encoding="utf-8")
+            controller = Mock()
+            controller.submit.return_value = "job-1"
+            app = SimpleNamespace(
+                _is_busy=False,
+                _queue_job_ids=[],
+                _active_job_id=None,
+                _queue_job_update=Mock(),
+                _job_controller=controller,
+                _append_log=Mock(),
+                _refresh_job_history=Mock(),
+                _refresh_queue_status=Mock(),
+                _show_cli_result=Mock(),
+                after=Mock(),
+            )
+            args = ["encrypt-batch", "--config", str(config_path)]
+
+            HighSecurityEncryptorApp._run_cli(app, args, queue_batch=True)
+
+            self.assertTrue(app._is_busy)
+            self.assertEqual(app._queue_job_ids, ["job-1"])
+            self.assertEqual(controller.submit.call_args.args[0], "批量加密")
+            queued_operation = controller.submit.call_args.args[1]
+            submit_kwargs = controller.submit.call_args.kwargs
+            self.assertEqual(submit_kwargs["total_items"], 2)
+            context = SimpleNamespace(report_progress=Mock(), check_cancelled=Mock())
+            with patch("high_security_encryptor.gui.invoke_cli_command") as invoke:
+                invoke.return_value = GuiCommandResult(exit_code=0, stdout="ok", stderr="")
+
+                def exercise_hooks(_args: list[str]) -> GuiCommandResult:
+                    from high_security_encryptor.batch_job_hooks import (
+                        report_batch_checkpoint,
+                        report_batch_completion,
+                    )
+
+                    report_batch_checkpoint(0, "a.txt")
+                    report_batch_completion(1, "a.txt")
+                    return GuiCommandResult(exit_code=0, stdout="ok", stderr="")
+
+                invoke.side_effect = exercise_hooks
+                message = queued_operation(context)
+
+            self.assertEqual(message, "批量任务完成。")
+            context.check_cancelled.assert_called_once()
+            context.report_progress.assert_any_call(0, "a.txt")
+            context.report_progress.assert_any_call(1, "a.txt")
+            app.after.assert_called_once()
+
     def test_job_history_row_uses_human_state_and_item_progress(self) -> None:
         snapshot = JobSnapshot(
             job_id="job-1",

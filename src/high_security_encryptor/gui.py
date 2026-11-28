@@ -25,6 +25,7 @@ except ImportError:  # pragma: no cover - exercised only when optional GUI depen
 
 from .api import decrypt_file_streaming, encrypt_file_streaming
 from .batch_workflow_inputs import get_encrypted_target_path
+from .batch_job_hooks import BatchJobHooks, batch_job_hooks
 from .cli import main as cli_main
 from .folder_decryption import decrypt_folder_archive
 from .folder_workflow import get_folder_package_target_path, package_folder_to_encrypted_archive
@@ -941,8 +942,8 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self._is_busy = False
         self._last_generated_runtime_env: dict[str, str] = {}
         self._job_controller = JobController()
-        self._active_quick_job_id: str | None = None
-        self._quick_job_ids: list[str] = []
+        self._active_job_id: str | None = None
+        self._queue_job_ids: list[str] = []
         self._quick_job_sources: dict[str, tuple[str, str]] = {}
         self._failed_quick_sources: dict[str, tuple[str, str]] = {}
         self._close_requested = False
@@ -2184,7 +2185,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
             messagebox.showerror("移动存储加密", str(exc))
 
     def _run_quick(self) -> None:
-        if self._is_busy and not self._quick_job_ids:
+        if self._is_busy and not self._queue_job_ids:
             messagebox.showinfo("正在处理", "上一个任务还没结束，请稍后再试。")
             return
 
@@ -2259,15 +2260,15 @@ class HighSecurityEncryptorApp(ttk.Frame):
                     total_items=1,
                     listener=self._queue_job_update,
                 )
-                self._quick_job_ids.append(job_id)
+                self._queue_job_ids.append(job_id)
                 self._quick_job_sources[job_id] = (action, source_path)
-                if self._active_quick_job_id is None:
-                    self._active_quick_job_id = job_id
+                if self._active_job_id is None:
+                    self._active_job_id = job_id
                 self.quick_password.set("")
                 self.quick_password_confirm.set("")
                 self._refresh_queue_status()
             except Exception:
-                self._is_busy = bool(self._quick_job_ids)
+                self._is_busy = bool(self._queue_job_ids)
                 raise
             return
 
@@ -2285,8 +2286,8 @@ class HighSecurityEncryptorApp(ttk.Frame):
 
     def _show_queue_job_update(self, snapshot: JobSnapshot) -> None:
         if snapshot.state in {JobState.CANCELLED, JobState.SUCCEEDED, JobState.PARTIAL, JobState.FAILED}:
-            if snapshot.job_id in self._quick_job_ids:
-                self._quick_job_ids.remove(snapshot.job_id)
+            if snapshot.job_id in self._queue_job_ids:
+                self._queue_job_ids.remove(snapshot.job_id)
             retry_source = self._quick_job_sources.pop(snapshot.job_id, None)
             if snapshot.state == JobState.SUCCEEDED:
                 self._append_log(f"{snapshot.message}\n\n")
@@ -2300,9 +2301,9 @@ class HighSecurityEncryptorApp(ttk.Frame):
                 )
             else:
                 self._append_log(f"{snapshot.message} 请检查输入文件、密码和目标磁盘空间。\n\n")
-        if self._active_quick_job_id == snapshot.job_id:
-            self._active_quick_job_id = self._quick_job_ids[0] if self._quick_job_ids else None
-        self._is_busy = bool(self._quick_job_ids)
+        if self._active_job_id == snapshot.job_id:
+            self._active_job_id = self._queue_job_ids[0] if self._queue_job_ids else None
+        self._is_busy = bool(self._queue_job_ids)
         self._refresh_job_history()
         self._refresh_queue_status()
 
@@ -2345,7 +2346,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         )
 
     def _refresh_queue_status(self) -> None:
-        job_id = self._active_quick_job_id
+        job_id = self._active_job_id
         snapshot = None if job_id is None else self._job_controller.get(job_id)
         if snapshot is None:
             self.job_status.set("作业队列：空闲")
@@ -2354,14 +2355,14 @@ class HighSecurityEncryptorApp(ttk.Frame):
         progress = "" if snapshot.progress_percent is None else f" · {snapshot.progress_percent}%"
         current_item = "" if not snapshot.current_item else f" · {snapshot.current_item}"
         self.job_status.set(
-            f"队列 {len(self._quick_job_ids)} 项：{snapshot.title} · {JOB_STATE_LABELS.get(snapshot.state, '未知状态')}"
+            f"队列 {len(self._queue_job_ids)} 项：{snapshot.title} · {JOB_STATE_LABELS.get(snapshot.state, '未知状态')}"
             f"{progress}{current_item} · {snapshot.message}"
         )
         self.cancel_job_button.configure(state=tk.NORMAL)
 
     def _cancel_active_job(self) -> None:
-        if self._active_quick_job_id is not None:
-            self._job_controller.cancel(self._active_quick_job_id)
+        if self._active_job_id is not None:
+            self._job_controller.cancel(self._active_job_id)
 
     def _prepare_quick_retry(self) -> None:
         selection = self.job_tree.selection()
@@ -2382,12 +2383,12 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self._append_log("已恢复失败项的操作和来源；请重新输入密码，点击“一键开始”并核对新计划。\n\n")
 
     def _close_app(self) -> None:
-        if self._is_busy and self._active_quick_job_id is None:
+        if self._is_busy and self._active_job_id is None:
             messagebox.showinfo("正在处理", "当前流程没有安全取消点。请等待操作完成后再关闭窗口。")
             return
-        if self._active_quick_job_id is not None:
+        if self._active_job_id is not None:
             self._close_requested = True
-            for job_id in tuple(self._quick_job_ids):
+            for job_id in tuple(self._queue_job_ids):
                 self._job_controller.cancel(job_id)
             self.after(100, self._finish_close_when_idle)
             return
@@ -2397,7 +2398,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
     def _finish_close_when_idle(self) -> None:
         if not self._close_requested:
             return
-        snapshots = [self._job_controller.get(job_id) for job_id in self._quick_job_ids]
+        snapshots = [self._job_controller.get(job_id) for job_id in self._queue_job_ids]
         if any(
             snapshot is not None and snapshot.state not in {
                 JobState.CANCELLED,
@@ -2459,7 +2460,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         except ValueError as exc:
             self._show_input_error(exc)
             return
-        self._run_cli(args, block_prompt_providers=True)
+        self._run_cli(args, block_prompt_providers=True, queue_batch=True)
 
     def _run_decrypt(self) -> None:
         try:
@@ -2467,7 +2468,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         except ValueError as exc:
             self._show_input_error(exc)
             return
-        self._run_cli(args, block_prompt_providers=True)
+        self._run_cli(args, block_prompt_providers=True, queue_batch=True)
 
     def _run_init_example(self) -> None:
         try:
@@ -2487,8 +2488,9 @@ class HighSecurityEncryptorApp(ttk.Frame):
         *,
         block_prompt_providers: bool = False,
         runtime_env: dict[str, str] | None = None,
+        queue_batch: bool = False,
     ) -> None:
-        if self._is_busy:
+        if self._is_busy and (not queue_batch or not self._queue_job_ids):
             messagebox.showinfo("正在处理", "上一个任务还没结束，请稍后再试。")
             return
         if block_prompt_providers and config_uses_prompt_provider(_config_path_from_args(args)):
@@ -2497,6 +2499,45 @@ class HighSecurityEncryptorApp(ttk.Frame):
                 "配置里使用了运行时手动输入密码（prompt），图形界面无法接收这类控制台输入。\n\n"
                 "请改用直接填写、环境变量、本地文件或命令输出。",
             )
+            return
+
+        if queue_batch:
+            command = args[0] if args else ""
+            title = "批量加密" if command == "encrypt-batch" else "批量解密"
+            total_items = _batch_config_item_count(args)
+
+            def execute(context: JobContext) -> str:
+                try:
+                    with _temporary_environment(dict(runtime_env or {})), batch_job_hooks(
+                        BatchJobHooks(context.report_progress, context.check_cancelled)
+                    ):
+                        result = invoke_cli_command(args)
+                except Exception:
+                    context.check_cancelled()
+                    raise
+                self.after(0, self._show_cli_result, args, result)
+                if result.exit_code != 0:
+                    context.check_cancelled()
+                    raise RuntimeError(f"批量命令退出码 {result.exit_code}")
+                return "批量任务完成。"
+
+            self._append_log(f"$ high-security-encryptor {shlex.join(args)}\n")
+            try:
+                job_id = self._job_controller.submit(
+                    title,
+                    execute,
+                    total_items=total_items,
+                    listener=self._queue_job_update,
+                )
+            except Exception as exc:  # noqa: BLE001 - report queue submission failures in the GUI.
+                messagebox.showerror("无法加入队列", str(exc))
+                return
+            self._queue_job_ids.append(job_id)
+            if self._active_job_id is None:
+                self._active_job_id = job_id
+            self._is_busy = True
+            self._refresh_job_history()
+            self._refresh_queue_status()
             return
 
         self._is_busy = True
@@ -2518,6 +2559,9 @@ class HighSecurityEncryptorApp(ttk.Frame):
 
     def _handle_cli_result(self, args: list[str], result: GuiCommandResult) -> None:
         self._is_busy = False
+        self._show_cli_result(args, result)
+
+    def _show_cli_result(self, args: list[str], result: GuiCommandResult) -> None:
         if result.stdout:
             self._append_log(result.stdout)
             if not result.stdout.endswith("\n"):
@@ -2625,6 +2669,26 @@ def _config_path_from_args(args: list[str]) -> str:
         return args[index + 1]
     except IndexError:
         return ""
+
+
+def _batch_config_item_count(args: list[str]) -> int | None:
+    """Return a display-only item estimate for a batch config, if readable."""
+
+    command = args[0] if args else ""
+    config_path = _config_path_from_args(args)
+    if not config_path or command not in {"encrypt-batch", "decrypt-batch"}:
+        return None
+    try:
+        payload = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if command == "encrypt-batch" and payload.get("package_as_bundle") is True:
+        return 1
+    key = "sources" if command == "encrypt-batch" else "encrypted_files"
+    items = payload.get(key)
+    return len(items) if isinstance(items, list) else None
 
 
 def _extract_json_summary(stdout: str) -> dict[str, Any] | None:
