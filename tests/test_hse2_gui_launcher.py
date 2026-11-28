@@ -10,12 +10,13 @@ from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from high_security_encryptor import hse2_gui_launcher
 from high_security_encryptor.gui import GuiCommandResult
 from high_security_encryptor.hse2_gui_launcher import HSE2ExperimentalApp, _build_archive_open_confirmation, _build_hse2_result_summary, _build_v4_restore_confirmation, _invoke_hse2_gui_command, _quote_argv, main
 from high_security_encryptor.hse2_create_cli import main as create_main
+from high_security_encryptor.hse2_gui_actions import HSE2GuiCommandPlan
 from high_security_encryptor.hse2.container_v4_workflows import create_v4_archive
 from high_security_encryptor.hse2.container_v5_workflows import create_v5_archive
 from high_security_encryptor.hse2_gui_tab import HSE2GuiTabState, build_hse2_command_from_tab_state, build_hse2_plan_from_tab_state
@@ -154,7 +155,40 @@ class HSE2GuiLauncherTests(unittest.TestCase):
         self.assertIn("格式版本：3", preview)
         self.assertIn("Wrapper 数：2（password, keyfile）", preview)
         self.assertIn("不代表认证通过", preview)
+        self.assertIn("目标磁盘可用空间：", preview)
+        self.assertIn("不能推导出恢复后的明文大小", preview)
         self.assertIn("打开前完整校验", preview)
+
+    def test_archive_open_confirmation_reports_existing_output_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "existing"
+            output.mkdir()
+            preview = _build_archive_open_confirmation(
+                {"input_path": "archive.hse2", "format_version": 2, "container_size": 1024},
+                ["hse2-open", "--input", "archive.hse2", "--output-dir", str(output), "--overwrite"],
+            )
+
+        self.assertIn("目标目录状态：已存在；将按覆盖选项处理同名文件", preview)
+
+    def test_archive_open_blocks_existing_target_without_overwrite(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "archive.hse2"
+            source.write_bytes(b"container")
+            output = root / "restore"
+            output.mkdir()
+            plan = HSE2GuiCommandPlan(
+                action="archive-open",
+                argv=("hse2-open", "--input", str(source), "--output-dir", str(output)),
+                description="open archive",
+            )
+            app = SimpleNamespace(_append_log=Mock())
+
+            with patch("high_security_encryptor.hse2_gui_launcher.messagebox.showerror") as showerror:
+                accepted = HSE2ExperimentalApp._confirm_archive_open(app, plan)
+
+        self.assertFalse(accepted)
+        showerror.assert_called_once()
 
     def test_archive_open_preview_is_read_only_and_cancel_stops_before_restore(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

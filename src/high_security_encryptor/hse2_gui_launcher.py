@@ -6,7 +6,9 @@ from contextlib import redirect_stderr, redirect_stdout
 import argparse
 import io
 import json
+from pathlib import Path
 import shlex
+import shutil
 import tkinter as tk
 from tkinter import messagebox, scrolledtext, ttk
 from typing import Any, Callable
@@ -164,8 +166,20 @@ class HSE2ExperimentalApp(ttk.Frame):
     def _confirm_archive_open(self, plan: HSE2GuiCommandPlan) -> bool:
         argv = list(plan.argv)
         input_path = _option_value(argv, "--input")
-        if not input_path:
-            messagebox.showerror("无法预览归档", "恢复操作缺少输入容器路径。")
+        output_path = _option_value(argv, "--output-dir")
+        if not input_path or not output_path:
+            messagebox.showerror("无法预览归档", "恢复操作缺少输入容器或恢复目录。")
+            return False
+        resolved_input = Path(input_path).expanduser().resolve(strict=False)
+        resolved_output = Path(output_path).expanduser().resolve(strict=False)
+        if resolved_input == resolved_output:
+            messagebox.showerror("恢复目录无效", "恢复目录不能与输入归档相同；未开始恢复。")
+            return False
+        if resolved_output.exists() and "--overwrite" not in argv:
+            messagebox.showerror(
+                "恢复目录已存在",
+                "目标目录已存在。请选择一个新的恢复目录；如确实要替换其中的同名文件，请先明确启用覆盖选项。",
+            )
             return False
         inspect_result = _invoke_hse2_gui_command(["hse2-inspect", "--input", input_path])
         if inspect_result.stdout:
@@ -430,11 +444,28 @@ def _build_archive_open_confirmation(payload: dict[str, Any], argv: list[str]) -
         wrapper_types_text = ", ".join(str(item) for item in wrapper_types) or "无"
     else:
         wrapper_types_text = str(wrapper_types or "无")
+    output_path = _option_value(argv, "--output-dir") or ""
+    output = Path(output_path).expanduser() if output_path else None
+    output_exists = bool(output and output.exists())
+    available_bytes: int | None = None
+    if output is not None:
+        available_dir = output if output.is_dir() else output.parent
+        while not available_dir.exists() and available_dir != available_dir.parent:
+            available_dir = available_dir.parent
+        try:
+            if available_dir.exists():
+                available_bytes = shutil.disk_usage(available_dir).free
+        except OSError:
+            pass
+    target_status = "已存在；将按覆盖选项处理同名文件" if output_exists else "尚不存在"
+    free_space = "无法读取" if available_bytes is None else f"{available_bytes:,} 字节"
     return "\n".join(
         [
             "即将恢复以下 HSE2 归档：",
             f"输入容器：{payload.get('input_path', '')}",
-            f"恢复位置：{_option_value(argv, '--output-dir') or ''}",
+            f"恢复位置：{output_path}",
+            f"目标目录状态：{target_status}",
+            f"目标磁盘可用空间：{free_space}",
             f"格式版本：{payload.get('format_version', '未知')}",
             f"容器大小：{payload.get('container_size', '未知')} 字节",
             f"Wrapper 数：{payload.get('wrapper_count', '未知')}（{wrapper_types_text}）",
@@ -442,6 +473,7 @@ def _build_archive_open_confirmation(payload: dict[str, Any], argv: list[str]) -
             f"访问已禁用：{_format_bool(payload.get('access_destroyed'))}",
             "",
             "此预览只读取未解锁元数据，不代表认证通过，也不会显示加密的文件名。",
+            "容器大小不能推导出恢复后的明文大小；此处不作空间充足承诺。",
             "恢复操作仍会验证归档认证信息；可另选打开前完整校验以避免失败时留下恢复文件。",
             "是否继续？",
         ]
