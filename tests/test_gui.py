@@ -98,7 +98,11 @@ class GuiTests(unittest.TestCase):
             queued_operation = controller.submit.call_args.args[1]
             submit_kwargs = controller.submit.call_args.kwargs
             self.assertEqual(submit_kwargs["total_items"], 2)
-            context = SimpleNamespace(report_progress=Mock(), check_cancelled=Mock())
+            context = SimpleNamespace(
+                report_progress=Mock(),
+                report_item_completed=Mock(),
+                check_cancelled=Mock(),
+            )
             with patch("high_security_encryptor.gui.invoke_cli_command") as invoke:
                 invoke.return_value = GuiCommandResult(exit_code=0, stdout="ok", stderr="")
 
@@ -118,7 +122,7 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(message, "批量任务完成。")
             context.check_cancelled.assert_called_once()
             context.report_progress.assert_any_call(0, "a.txt")
-            context.report_progress.assert_any_call(1, "a.txt")
+            context.report_item_completed.assert_called_once_with(1, "a.txt")
             app.after.assert_called_once()
 
     def test_job_history_row_uses_human_state_and_item_progress(self) -> None:

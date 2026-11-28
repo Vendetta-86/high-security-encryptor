@@ -29,6 +29,12 @@ class JobCancellationRequested(Exception):
 
 
 @dataclass(frozen=True)
+class JobItemResult:
+    name: str
+    state: str
+
+
+@dataclass(frozen=True)
 class JobSnapshot:
     job_id: str
     title: str
@@ -39,6 +45,7 @@ class JobSnapshot:
     message: str
     submitted_at: float
     finished_at: float | None
+    item_results: tuple[JobItemResult, ...] = ()
 
     @property
     def progress_percent(self) -> int | None:
@@ -54,6 +61,7 @@ class JobContext:
     job_id: str
     cancel_event: threading.Event
     _report_progress: Callable[[int, str], None] = field(repr=False)
+    _report_item_completed: Callable[[int, str], None] = field(repr=False)
 
     def check_cancelled(self) -> None:
         if self.cancel_event.is_set():
@@ -63,6 +71,13 @@ class JobContext:
         basename = current_item.replace("\\", "/").rsplit("/", 1)[-1]
         safe_label = "".join(character for character in basename if character.isprintable())
         self._report_progress(max(0, completed_items), safe_label[:160])
+
+    def report_item_completed(self, completed_items: int, item_name: str) -> None:
+        """Record a successful top-level item using only its printable basename."""
+
+        basename = item_name.replace("\\", "/").rsplit("/", 1)[-1]
+        safe_label = "".join(character for character in basename if character.isprintable())[:160]
+        self._report_item_completed(max(0, completed_items), safe_label)
 
 
 JobOperation = Callable[[JobContext], str | None]
@@ -83,6 +98,7 @@ class _JobRecord:
     submitted_at: float = field(default_factory=time.time)
     finished_at: float | None = None
     cancel_event: threading.Event = field(default_factory=threading.Event, repr=False)
+    item_results: list[JobItemResult] = field(default_factory=list)
 
     def snapshot(self) -> JobSnapshot:
         return JobSnapshot(
@@ -95,6 +111,7 @@ class _JobRecord:
             message=self.message,
             submitted_at=self.submitted_at,
             finished_at=self.finished_at,
+            item_results=tuple(self.item_results),
         )
 
 
@@ -206,6 +223,19 @@ class JobController:
             listener = job.listener
         self._notify_snapshot(snapshot, listener)
 
+    def _report_item_completed(self, job_id: str, completed_items: int, item_name: str) -> None:
+        with self._condition:
+            job = self._jobs[job_id]
+            if job.state in TERMINAL_JOB_STATES:
+                return
+            job.completed_items = min(completed_items, job.total_items) if job.total_items is not None else completed_items
+            job.current_item = item_name
+            job.item_results.append(JobItemResult(name=item_name, state="已完成"))
+            del job.item_results[:-30]
+            snapshot = job.snapshot()
+            listener = job.listener
+        self._notify_snapshot(snapshot, listener)
+
     def _run(self) -> None:
         while True:
             with self._condition:
@@ -223,6 +253,11 @@ class JobController:
                     job_id=job.job_id,
                     cancel_event=job.cancel_event,
                     _report_progress=lambda completed, label: self._report_progress(job_id, completed, label),
+                    _report_item_completed=lambda completed, label: self._report_item_completed(
+                        job_id,
+                        completed,
+                        label,
+                    ),
                 )
                 snapshot = job.snapshot()
                 listener = job.listener

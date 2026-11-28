@@ -2289,6 +2289,9 @@ class HighSecurityEncryptorApp(ttk.Frame):
             if snapshot.job_id in self._queue_job_ids:
                 self._queue_job_ids.remove(snapshot.job_id)
             retry_source = self._quick_job_sources.pop(snapshot.job_id, None)
+            if snapshot.item_results:
+                for item_result in snapshot.item_results:
+                    self._append_log(f"  {item_result.name}：{item_result.state}\n")
             if snapshot.state == JobState.SUCCEEDED:
                 self._append_log(f"{snapshot.message}\n\n")
             elif snapshot.state == JobState.CANCELLED:
@@ -2340,7 +2343,11 @@ class HighSecurityEncryptorApp(ttk.Frame):
         state = JOB_STATE_LABELS.get(snapshot.state, "未知状态")
         detail = snapshot.message or "没有附加说明。"
         current_item = "" if not snapshot.current_item else f" 当前项目：{snapshot.current_item}。"
-        self.job_detail.set(f"{state}。{detail}{current_item}")
+        completed_items = ""
+        if snapshot.item_results:
+            names = "、".join(result.name for result in snapshot.item_results[-5:])
+            completed_items = f" 最近完成：{names}。"
+        self.job_detail.set(f"{state}。{detail}{current_item}{completed_items}")
         self.retry_job_button.configure(
             state=tk.NORMAL if snapshot.job_id in self._failed_quick_sources else tk.DISABLED
         )
@@ -2509,7 +2516,11 @@ class HighSecurityEncryptorApp(ttk.Frame):
             def execute(context: JobContext) -> str:
                 try:
                     with _temporary_environment(dict(runtime_env or {})), batch_job_hooks(
-                        BatchJobHooks(context.report_progress, context.check_cancelled)
+                        BatchJobHooks(
+                            context.report_progress,
+                            context.check_cancelled,
+                            context.report_item_completed,
+                        )
                     ):
                         result = invoke_cli_command(args)
                 except Exception:

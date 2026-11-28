@@ -7,6 +7,28 @@ from high_security_encryptor.job_controller import JobController, JobState
 
 
 class JobControllerTests(unittest.TestCase):
+    def test_item_results_are_basename_only_and_bounded(self) -> None:
+        controller = JobController()
+        try:
+            job_id = controller.submit(
+                "batch",
+                lambda context: [
+                    context.report_item_completed(index, rf"C:\private\item-{index}.bin")
+                    for index in range(1, 36)
+                ]
+                and "done",
+                total_items=35,
+            )
+            result = controller.wait_for_terminal(job_id, timeout=5)
+            self.assertEqual(result.state, JobState.SUCCEEDED)
+            self.assertEqual(len(result.item_results), 30)
+            self.assertEqual(result.item_results[0].name, "item-6.bin")
+            self.assertEqual(result.item_results[-1].name, "item-35.bin")
+            self.assertTrue(all(item.state == "已完成" for item in result.item_results))
+            self.assertNotIn("private", repr(result.item_results))
+        finally:
+            controller.shutdown()
+
     def test_runs_jobs_serially_and_keeps_progress_snapshots_in_memory(self) -> None:
         controller = JobController()
         order: list[str] = []
