@@ -2417,6 +2417,7 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self.job_detail.set(
             f"已恢复失败批量任务配置：{Path(config_path).name}。尚未执行；请仅保留未成功输入并重新预检。"
         )
+        self.job_status.set("重试配置已准备，尚未执行；请重新预检并确认。")
         self._append_log(
             "已恢复失败批量任务的配置文件路径。请先编辑配置，只保留尚未成功的输入并保存；"
             "再点击对应的开始按钮。程序会重新读取配置、生成全新输出计划并要求确认，不会自动重复处理已成功项目。\n\n"
