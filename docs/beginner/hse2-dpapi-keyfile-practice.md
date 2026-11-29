@@ -1,6 +1,6 @@
-# 独立 HSE2 GUI：用 DPAPI 保护单文件解锁材料
+# 用 DPAPI 保护单文件解锁材料（GUI + CLI）
 
-本练习先生成普通 keyfile，再用 Windows DPAPI 把它保护为 `.dpapi` blob，最后让 HSE2 单文件配置通过 `dpapi` provider 加密和解密一个临时文本文件。它只适用于当前 Windows 用户，不等同于“创建 DPAPI 归档”。
+本练习先在独立 HSE2 GUI 中生成普通 keyfile 并用 Windows DPAPI 把它保护为 `.dpapi` blob，再使用随包主 CLI 让 HSE2 单文件配置通过 `dpapi` provider 加密和解密一个临时文本文件。独立 HSE2 实验页提供 DPAPI keyfile 保护操作，但没有单文件配置加解密入口；不要在该页寻找本练习的配置命令。它只适用于当前 Windows 用户，不等同于“创建 DPAPI 归档”。
 
 > 只使用可删除的练习文件。DPAPI blob 不能当作跨用户、跨设备备份；不要用唯一 keyfile 或重要资料练习。练习会保留原 keyfile，以便说明 DPAPI 保护操作不会替你删除明文源文件。
 
@@ -53,10 +53,24 @@ HSE2-DPAPI-keyfile-练习/
 
 确认 `input` 指向练习明文，`output` 指向尚不存在的密文，`path` 指向刚生成的 `.dpapi` 文件。JSON 文件里不要写口令或 keyfile 内容。
 
-## 4. 加密并建立解密配置
+## 4. 用随包主 CLI 加密并解密
 
-1. 在独立 HSE2 GUI 选择“HSE2 加密配置”，配置文件选择 `配置\encrypt.json`，运行。成功后应出现 `密文\说明.hse2`。
-2. 在 `配置` 中新建 `decrypt.json`，同样将根目录替换为练习目录的真实绝对路径：
+1. 打开 PowerShell，把 `$HSE` 设置为 Windows ZIP 解压目录中的 `high-security-encryptor.exe` 完整路径。例如：
+
+   ```powershell
+   $HSE = "C:\REPLACE\high-security-encryptor.exe"
+   ```
+
+2. 运行随包 CLI 的配置加密命令：
+
+   ```powershell
+   & $HSE hse2-encrypt-config --config "C:\REPLACE\HSE2-DPAPI-keyfile-练习\配置\encrypt.json"
+   if ($LASTEXITCODE -ne 0) { throw "HSE2 encryption failed: $LASTEXITCODE" }
+   ```
+
+   成功后应出现 `密文\说明.hse2`。本练习配置只引用 DPAPI blob 路径，不包含密码或 keyfile 内容。
+
+3. 在 `配置` 中新建 `decrypt.json`，同样将根目录替换为练习目录的真实绝对路径：
 
 ```json
 {
@@ -69,8 +83,14 @@ HSE2-DPAPI-keyfile-练习/
 }
 ```
 
-3. 选择 GUI 的“HSE2 解密配置”，输入 `配置\decrypt.json` 并运行。
-4. 打开 `恢复结果\说明.txt`，确认其内容与 `明文\说明.txt` 完全一致。原文、密文、`.dpapi` blob、原始 keyfile 和独立的原始 keyfile 备份都应仍存在。
+4. 确认 `恢复结果` 文件夹已存在，然后运行随包 CLI 的配置解密命令：
+
+   ```powershell
+   & $HSE hse2-decrypt-config --config "C:\REPLACE\HSE2-DPAPI-keyfile-练习\配置\decrypt.json"
+   if ($LASTEXITCODE -ne 0) { throw "HSE2 decryption failed: $LASTEXITCODE" }
+   ```
+
+5. 打开 `恢复结果\说明.txt`，确认其内容与 `明文\说明.txt` 完全一致。原文、密文、`.dpapi` blob、原始 keyfile 和独立的原始 keyfile 备份都应仍存在。
 
 ## 5. 分清两种 DPAPI 用法
 
