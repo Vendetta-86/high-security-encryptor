@@ -178,7 +178,7 @@ def format_v4_capacity_summary(capacity_records: int, output_path: str = "") -> 
     if available_bytes is not None:
         available_mib = available_bytes / (1024 * 1024)
         if available_bytes < required_bytes:
-            summary += f" 目标磁盘可用 {available_mib:.1f} MiB，少于预计输出大小。"
+            summary = f"低空间警告：目标磁盘可用 {available_mib:.1f} MiB，少于预计输出大小。{summary}"
         else:
             summary += f" 目标磁盘可用 {available_mib:.1f} MiB。"
     return summary

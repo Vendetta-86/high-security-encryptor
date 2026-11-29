@@ -377,6 +377,7 @@ class HSE2GuiTabTests(unittest.TestCase):
     def test_v4_capacity_summary_warns_when_target_disk_is_too_small(self) -> None:
         with patch("high_security_encryptor.hse2_gui_tab._available_bytes_for_output", return_value=1):
             summary = format_v4_capacity_summary(2, "archive.hse2")
+        self.assertTrue(summary.startswith("低空间警告："))
         self.assertIn("目标磁盘可用", summary)
         self.assertIn("少于预计输出大小", summary)
 
