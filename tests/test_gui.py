@@ -358,6 +358,7 @@ class GuiTests(unittest.TestCase):
             _failed_batch_sources={"failed-batch": ("encrypt-batch", "C:/private/batch.json")},
             encrypt_config=encrypt_config,
             _select_main_tab=select_tab,
+            job_detail=Mock(),
             _append_log=append_log,
         )
 
@@ -367,6 +368,8 @@ class GuiTests(unittest.TestCase):
         select_tab.assert_called_once_with("文件加密")
         self.assertIn("只保留尚未成功的输入", append_log.call_args.args[0])
         self.assertIn("全新输出计划", append_log.call_args.args[0])
+        self.assertIn("尚未执行", app.job_detail.set.call_args.args[0])
+        self.assertIn("batch.json", app.job_detail.set.call_args.args[0])
         self.assertEqual(
             app._failed_batch_sources,
             {"failed-batch": ("encrypt-batch", "C:/private/batch.json")},
@@ -379,6 +382,7 @@ class GuiTests(unittest.TestCase):
             _failed_batch_sources={"failed-batch": ("decrypt-batch", "C:/private/decrypt.json")},
             decrypt_config=Mock(),
             _select_main_tab=Mock(),
+            job_detail=Mock(),
             _append_log=Mock(),
         )
 
