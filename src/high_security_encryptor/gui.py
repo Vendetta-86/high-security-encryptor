@@ -2636,7 +2636,15 @@ class HighSecurityEncryptorApp(ttk.Frame):
         self._append_log(f"退出码：{result.exit_code}\n\n")
         if result.exit_code == 0:
             return
-        messagebox.showerror("操作失败", f"这次操作没有完成，状态码：{result.exit_code}。")
+        details = result.stderr.strip() or result.stdout.strip()
+        if details:
+            max_details = 1600
+            if len(details) > max_details:
+                details = f"{details[:max_details].rstrip()}\n…（详细信息已截断，请查看运行结果区）"
+            message = f"这次操作没有完成，退出码：{result.exit_code}。\n\n详细信息：\n{details}"
+        else:
+            message = f"这次操作没有完成，退出码：{result.exit_code}。请查看运行结果区的详细日志和失败项目。"
+        messagebox.showerror("操作失败", message)
 
     def _append_log(self, text: str) -> None:
         self.log_text.insert(tk.END, text)

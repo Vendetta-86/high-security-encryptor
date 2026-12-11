@@ -57,6 +57,37 @@ from high_security_encryptor.removable_bitlocker import (
 
 
 class GuiTests(unittest.TestCase):
+    def test_cli_failure_dialog_includes_actionable_error_details(self) -> None:
+        app = SimpleNamespace(_append_log=Mock())
+        result = GuiCommandResult(exit_code=2, stdout="", stderr="口令错误，归档验证失败。")
+
+        with patch("high_security_encryptor.gui.messagebox.showerror") as showerror:
+            HighSecurityEncryptorApp._show_cli_result(app, ["hse2-open"], result)
+
+        showerror.assert_called_once()
+        self.assertIn("退出码：2", showerror.call_args.args[1])
+        self.assertIn("口令错误，归档验证失败。", showerror.call_args.args[1])
+
+    def test_cli_failure_dialog_points_to_log_when_details_are_empty(self) -> None:
+        app = SimpleNamespace(_append_log=Mock())
+        result = GuiCommandResult(exit_code=1, stdout="", stderr="")
+
+        with patch("high_security_encryptor.gui.messagebox.showerror") as showerror:
+            HighSecurityEncryptorApp._show_cli_result(app, ["decrypt-batch"], result)
+
+        self.assertIn("运行结果区的详细日志和失败项目", showerror.call_args.args[1])
+
+    def test_cli_failure_dialog_truncates_unusually_long_error_output(self) -> None:
+        app = SimpleNamespace(_append_log=Mock())
+        result = GuiCommandResult(exit_code=1, stdout="", stderr="x" * 2000)
+
+        with patch("high_security_encryptor.gui.messagebox.showerror") as showerror:
+            HighSecurityEncryptorApp._show_cli_result(app, ["decrypt-batch"], result)
+
+        message = showerror.call_args.args[1]
+        self.assertLess(len(message), 1800)
+        self.assertIn("详细信息已截断", message)
+
     def test_close_requests_cooperative_cancel_for_every_queued_job(self) -> None:
         controller = Mock()
         finish_close = Mock()
