@@ -1317,6 +1317,40 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(decrypted.output_path.name, "sample (1).txt")
             self.assertEqual(decrypted.output_path.read_text(encoding="utf-8"), "secret")
 
+    def test_quick_file_commit_race_preserves_competing_target(self) -> None:
+        """A target appearing after preflight must survive either quick file action."""
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "sample.txt"
+            source.write_bytes(b"disposable sample")
+            encrypted = run_quick_action("encrypt", source, "test password").output_path
+
+            for action, input_path, target, final_check in (
+                ("encrypt", source, root / "new.hse", 3),
+                ("decrypt", encrypted, root / "restored.txt", 2),
+            ):
+                with self.subTest(action=action):
+                    checks = 0
+
+                    def competing_writer() -> None:
+                        nonlocal checks
+                        checks += 1
+                        if checks == final_check:
+                            target.write_bytes(b"other writer")
+
+                    with self.assertRaises(FileExistsError):
+                        run_quick_action(
+                            action, input_path, "test password",
+                            cancel_check=competing_writer,
+                            planned_output_path=target,
+                        )
+
+                    self.assertEqual(checks, final_check)
+                    self.assertEqual(target.read_bytes(), b"other writer")
+                    self.assertEqual(list(root.glob(f".{target.name}.*.tmp")), [])
+                    self.assertEqual(source.read_bytes(), b"disposable sample")
+
     def test_run_quick_action_encrypts_and_decrypts_folder_without_config(self) -> None:
         """The one-click folder path should create and restore a .zip.hse package."""
 
