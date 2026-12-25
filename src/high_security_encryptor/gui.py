@@ -2574,6 +2574,9 @@ class HighSecurityEncryptorApp(ttk.Frame):
                 except Exception:
                     context.check_cancelled()
                     raise
+                # The CLI boundary turns cooperative cancellation into an exit code.
+                # Let the job controller report cancellation without a failure dialog.
+                context.check_cancelled()
                 self.after(0, self._show_cli_result, args, result)
                 if result.exit_code != 0:
                     context.check_cancelled()

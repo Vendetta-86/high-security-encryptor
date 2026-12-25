@@ -47,7 +47,7 @@ from high_security_encryptor.gui import (
     run_quick_action,
     split_drop_paths,
 )
-from high_security_encryptor.job_controller import JobSnapshot, JobState
+from high_security_encryptor.job_controller import JobCancellationRequested, JobSnapshot, JobState
 from high_security_encryptor.removable_bitlocker import (
     BitLockerActionResult,
     BitLockerOperationError,
@@ -230,10 +230,33 @@ class GuiTests(unittest.TestCase):
                 message = queued_operation(context)
 
             self.assertEqual(message, "批量任务完成。")
-            context.check_cancelled.assert_called_once()
+            self.assertEqual(context.check_cancelled.call_count, 2)
             context.report_progress.assert_any_call(0, "a.txt")
             context.report_item_completed.assert_called_once_with(1, "a.txt")
             app.after.assert_called_once()
+
+    def test_batch_cancelled_cli_result_does_not_schedule_failure_dialog(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "batch.json"
+            config_path.write_text(json.dumps({"sources": ["a.txt"], "output_dir": temp_dir}), encoding="utf-8")
+            controller = Mock()
+            controller.submit.return_value = "job-1"
+            app = SimpleNamespace(
+                _is_busy=False, _queue_job_ids=[], _batch_job_sources={}, _active_job_id=None,
+                _queue_job_update=Mock(), _job_controller=controller, _append_log=Mock(),
+                _refresh_job_history=Mock(), _refresh_queue_status=Mock(),
+                _show_cli_result=Mock(), after=Mock(),
+            )
+            with patch("high_security_encryptor.gui.messagebox.askokcancel", return_value=True):
+                HighSecurityEncryptorApp._run_cli(app, ["encrypt-batch", "--config", str(config_path)], queue_batch=True)
+            context = SimpleNamespace(
+                report_progress=Mock(), report_item_completed=Mock(), report_item_failed=Mock(),
+                check_cancelled=Mock(side_effect=JobCancellationRequested("cancelled")),
+            )
+            with patch("high_security_encryptor.gui.invoke_cli_command", return_value=GuiCommandResult(1, "", "cancelled")):
+                with self.assertRaises(JobCancellationRequested):
+                    controller.submit.call_args.args[1](context)
+            app.after.assert_not_called()
 
     def test_batch_preflight_lists_outputs_and_blocks_existing_targets_without_showing_secrets(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
