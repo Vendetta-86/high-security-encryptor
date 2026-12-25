@@ -24,6 +24,28 @@ from high_security_encryptor.hse2_quickstart_gui_tab import HSE2QuickstartTab, b
 
 
 class HSE2GuiLauncherTests(unittest.TestCase):
+    def test_archive_open_wrong_factor_dialog_explains_next_step(self) -> None:
+        plan = HSE2GuiCommandPlan(
+            action="archive-open",
+            argv=("hse2-open", "--input", "archive.hse2", "--output-dir", "restored"),
+            description="open archive",
+        )
+        app = SimpleNamespace(
+            _append_log=Mock(), _is_busy=True,
+            _confirm_archive_open=Mock(return_value=True), _offer_archive_open_followup=Mock(),
+        )
+        result = GuiCommandResult(2, "", "hse2-open: no wrapper could be unlocked with supplied factors")
+
+        with patch("high_security_encryptor.hse2_gui_launcher._invoke_hse2_gui_command", return_value=result), patch(
+            "high_security_encryptor.hse2_gui_launcher.messagebox.showerror"
+        ) as showerror:
+            HSE2ExperimentalApp._execute(app, plan)
+
+        message = showerror.call_args.args[1]
+        self.assertIn("无法使用提供的密码或 keyfile 解锁归档", message)
+        self.assertIn("请核对解锁因子后重试", message)
+        self.assertNotIn("no wrapper could be unlocked", message)
+
     def test_v4_restore_confirmation_summarizes_preview_and_space(self) -> None:
         summary = _build_v4_restore_confirmation(
             {

@@ -131,7 +131,7 @@ class HSE2ExperimentalApp(ttk.Frame):
                 self._append_log(result.stderr)
             self._append_log(f"\n退出码：{result.exit_code}\n")
             if result.exit_code != 0:
-                messagebox.showerror("执行失败", "HSE2 实验命令执行失败，请查看日志。")
+                messagebox.showerror("执行失败", _build_hse2_failure_message(result))
             else:
                 self._offer_archive_open_followup(plan, result)
         except Exception as exc:  # noqa: BLE001 - GUI boundary reports user-facing errors.
@@ -370,6 +370,16 @@ def _invoke_standalone_helper(
         stdout=stdout_buffer.getvalue(),
         stderr=stderr_buffer.getvalue(),
     )
+
+
+def _build_hse2_failure_message(result: GuiCommandResult) -> str:
+    details = f"{result.stdout}\n{result.stderr}".casefold()
+    if "no wrapper could be unlocked with supplied factors" in details:
+        return (
+            "无法使用提供的密码或 keyfile 解锁归档。请核对解锁因子后重试；"
+            "如果仍失败，请检查执行日志。保留原容器和可用的恢复材料。"
+        )
+    return "HSE2 实验命令执行失败，请查看日志。"
 
 
 def _build_hse2_result_summary(stdout: str) -> str:
