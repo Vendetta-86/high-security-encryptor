@@ -1,4 +1,4 @@
-# 独立 HSE2 GUI：生成并使用 keyfile
+# HSE2 工具窗口：生成并使用 keyfile
 
 本练习会生成一个随机 keyfile，用它创建普通 HSE2 v2 归档，再用同一个 keyfile 校验和恢复。keyfile 是解锁秘密：拿到文件的人可以尝试使用它解锁归档；丢失 keyfile 可能导致无法恢复。本练习只用临时样例。
 
@@ -18,7 +18,7 @@ HSE2-keyfile-练习/
 
 ## 2. 生成 keyfile 并制作练习副本
 
-1. 打开独立 HSE2 GUI，选择“生成 keyfile”。
+1. 打开 `high-security-encryptor.exe` 的 HSE2 工具窗口，选择“生成 keyfile”。
 2. “输出文件”填 `HSE2-keyfile-练习\keyfile\practice.key`。
 3. “keyfile 大小”保留默认值，运行操作。不要启用“允许覆盖输出文件”。确认界面报告生成成功。
 4. 在文件资源管理器中把 `practice.key` 复制到 `keyfile-备份` 文件夹，副本仍命名为 `practice.key`。两个文件应大小相同。

@@ -103,6 +103,147 @@ START_TASK_GROUPS = (
     ),
 )
 
+
+@dataclass(frozen=True)
+class StartModule:
+    """A user-facing module card and the actions it can open."""
+
+    key: str
+    title: str
+    summary: str
+    difficulty: str
+    audience: str
+    prerequisites: str
+    caution: str
+    illustration: str
+    actions: tuple[tuple[str, str], ...]
+
+
+START_MODULES = (
+    StartModule(
+        key="quick",
+        title="快速加密与恢复",
+        summary="处理单个文件或文件夹，按提示选择来源、密码和输出位置。",
+        difficulty="入门",
+        audience="个人日常文件、少量临时任务",
+        prerequisites="会选择文件，并能妥善保管主密码。",
+        caution="密码遗失后无法恢复；开始前核对来源和输出计划。",
+        illustration="quick",
+        actions=(("quick_encrypt", "加密文件"), ("quick_decrypt", "恢复文件")),
+    ),
+    StartModule(
+        key="batch",
+        title="批量文件处理",
+        summary="对多个文件或文件夹使用配置和批次清单，适合重复或有组织的任务。",
+        difficulty="进阶",
+        audience="个人资料整理、小团队批量处理",
+        prerequisites="建议先完成单文件练习，并理解配置、输出目录和密码来源。",
+        caution="批次中断可能留下已完成输出；重试前要按结果清单只选择未完成项。",
+        illustration="batch",
+        actions=(("encrypt_many", "批量加密"), ("decrypt_many", "批量恢复")),
+    ),
+    StartModule(
+        key="hse2",
+        title="HSE2 归档与密钥管理",
+        summary="创建、校验和恢复归档，并管理 keyfile、wrapper 与恢复信息。",
+        difficulty="高级 / 实验功能",
+        audience="了解加密归档和凭据保管的个人或技术人员",
+        prerequisites="先读对应教程；区分归档密码、keyfile、DPAPI 和 header backup。",
+        caution="v4/v5 与部分维护操作仍属实验功能；不提供可否认性或抗胁迫能力。",
+        illustration="archive",
+        actions=(("hse2", "打开 HSE2 工具"),),
+    ),
+    StartModule(
+        key="removable",
+        title="移动存储设备保护",
+        summary="查看 Windows 可移动设备状态，使用 BitLocker 管理加密、解锁和锁定。",
+        difficulty="进阶",
+        audience="需要保护 USB 或其他移动存储的 Windows 用户",
+        prerequisites="先备份重要数据，并准备安全保存恢复密码的独立位置。",
+        caution="加密和保护器变更会影响整块设备；确认盘符和恢复信息后再操作。",
+        illustration="device",
+        actions=(("removable", "打开设备保护"),),
+    ),
+    StartModule(
+        key="config",
+        title="配置与完整性检查",
+        summary="生成配置示例、检查配置规则，或查看每项功能的教程和术语。",
+        difficulty="入门到进阶",
+        audience="需要复用设置或先检查计划的个人与技术人员",
+        prerequisites="可从示例开始；不熟悉 JSON 时先跟随配置练习。",
+        caution="配置检查只验证规则，不会替代实际操作前的路径与凭据核对。",
+        illustration="guide",
+        actions=(("validate", "检查配置"), ("examples", "生成示例"), ("help", "教程与术语")),
+    ),
+    StartModule(
+        key="cli",
+        title="命令行与自动化",
+        summary="通过同一个程序运行批处理、归档、校验和维护命令，适合脚本与高级工作流。",
+        difficulty="高级",
+        audience="熟悉 PowerShell、路径和命令行参数的用户",
+        prerequisites="先看命令行工作流说明；建议在临时副本上练习。",
+        caution="CLI 参数可能直接触发写入或维护操作；逐项核对命令、输入和目标。",
+        illustration="terminal",
+        actions=(("help", "查看命令行说明"),),
+    ),
+)
+
+_START_MODULE_ART = {
+    "quick": ("#e8f1ff", "#2457a7"),
+    "batch": ("#e9f5ed", "#28764a"),
+    "archive": ("#f3edff", "#6941a5"),
+    "device": ("#fff3e5", "#a65a18"),
+    "guide": ("#e9f7f7", "#22747a"),
+    "terminal": ("#222b37", "#90d6b0"),
+}
+
+
+def draw_start_module_thumbnail(canvas: tk.Canvas, illustration: str) -> None:
+    """Draw a large, lightweight module thumbnail without external image files."""
+
+    try:
+        background, accent = _START_MODULE_ART[illustration]
+    except KeyError as exc:
+        raise ValueError(f"Unknown module illustration: {illustration}") from exc
+
+    canvas.configure(background=background)
+    canvas.create_rectangle(0, 0, 500, 110, fill=background, outline=background)
+    if illustration == "quick":
+        canvas.create_rectangle(42, 19, 94, 78, fill="white", outline=accent, width=3)
+        canvas.create_line(52, 34, 83, 34, fill=accent, width=3)
+        canvas.create_line(52, 45, 78, 45, fill=accent, width=3)
+        canvas.create_arc(99, 37, 131, 70, start=0, extent=180, style=tk.ARC, outline=accent, width=4)
+        canvas.create_rectangle(102, 53, 128, 76, fill=accent, outline=accent)
+        canvas.create_oval(112, 59, 118, 65, fill="white", outline="white")
+    elif illustration == "batch":
+        for x, y in ((36, 26), (53, 18), (70, 10)):
+            canvas.create_rectangle(x, y, x + 55, y + 62, fill="white", outline=accent, width=2)
+            canvas.create_line(x + 10, y + 18, x + 43, y + 18, fill=accent, width=3)
+            canvas.create_line(x + 10, y + 29, x + 38, y + 29, fill=accent, width=2)
+    elif illustration == "archive":
+        canvas.create_rectangle(35, 28, 117, 76, fill="white", outline=accent, width=3)
+        canvas.create_rectangle(30, 19, 122, 34, fill=accent, outline=accent)
+        canvas.create_line(76, 34, 76, 76, fill=accent, width=3)
+        canvas.create_oval(67, 46, 85, 64, fill=accent, outline=accent)
+        canvas.create_rectangle(70, 57, 82, 69, fill=accent, outline=accent)
+    elif illustration == "device":
+        canvas.create_rectangle(44, 25, 112, 76, fill="white", outline=accent, width=3)
+        canvas.create_rectangle(54, 35, 102, 63, fill=accent, outline=accent)
+        canvas.create_line(61, 45, 95, 45, fill="white", width=3)
+        canvas.create_line(61, 54, 88, 54, fill="white", width=3)
+        canvas.create_rectangle(60, 76, 96, 86, fill=accent, outline=accent)
+    elif illustration == "guide":
+        canvas.create_polygon(36, 23, 76, 30, 76, 78, 36, 70, fill="white", outline=accent, width=3)
+        canvas.create_polygon(76, 30, 116, 23, 116, 70, 76, 78, fill="white", outline=accent, width=3)
+        canvas.create_line(76, 30, 76, 78, fill=accent, width=3)
+        canvas.create_line(45, 41, 67, 45, fill=accent, width=2)
+        canvas.create_line(86, 45, 107, 41, fill=accent, width=2)
+    elif illustration == "terminal":
+        canvas.create_rectangle(31, 18, 125, 78, fill="#111820", outline=accent, width=3)
+        canvas.create_rectangle(40, 27, 116, 68, fill="#18232c", outline="#18232c")
+        canvas.create_text(77, 48, text=">_", fill=accent, font=("TkFixedFont", 22, "bold"))
+        canvas.create_line(55, 84, 101, 84, fill=accent, width=3)
+
 QUICK_TASK_GUIDANCE = {
     "encrypt": (
         "加密的作用：把所选文件或文件夹内容转换为受密码保护的文件。\n"
@@ -156,7 +297,7 @@ PASSWORD_PROVIDER_HINT = (
 
 HELP_TEXT = """使用说明
 
-开始页提供单文件/文件夹加密解密、多文件配置、移动存储、配置检查、教程和 HSE2 高级功能的入口。你可以按想完成的任务选择，不需要先记住页面名称。
+开始页以卡片展示快速加密与恢复、批量处理、HSE2 归档、移动存储、配置检查和命令行等模块，并标明难度、适用范围、操作前准备和注意事项。GUI 与命令行工具由同一 Windows 程序提供。
 
 新手材料：先看 docs/beginner/README.md。术语含义见 docs/beginner/glossary.md。单文件/文件夹练习见 docs/beginner/first-run.md 和 docs/beginner/folder-practice.md；配置生成与检查跟练见 docs/beginner/config-practice.md；单独文件口令练习见 docs/beginner/password-practice.md；GUI 详细说明见 docs/beginner_gui_usage.md，配置示例见 examples/beginner_encrypt_config.json 和 examples/beginner_multi_file_encrypt_config.json。
 
@@ -205,6 +346,10 @@ HELP_TEXT = """使用说明
 
 
 HELP_TEXT += """
+
+命令行与自动化
+本程序也保留命令行入口。可在 PowerShell 中运行 .\\high-security-encryptor.exe --help 查看主命令，运行 .\\high-security-encryptor.exe hse2-create --help 查看 HSE2 归档命令；其他 HSE2 子命令可将 hse2-create 替换为 hse2-open、hse2-inspect、hse2-archive-validate、hse2-header-backup、hse2-wrapper 或 hse2-access。
+GUI 用户通常不需要使用这些命令。命令行练习和自动化示例见 docs/beginner/hse2-cli-practice.md。
 
 移动存储加密
 用于 Windows 的 BitLocker To Go。这个页面会读取系统上的 USB 或 SD 移动存储设备信息，并在设备级别启用整盘加密。
@@ -978,55 +1123,89 @@ class HighSecurityEncryptorApp(ttk.Frame):
         frame = ttk.Frame(notebook, padding=16)
         notebook.insert(0, frame, text="开始")
         frame.columnconfigure(0, weight=1)
+        frame.rowconfigure(2, weight=1)
 
-        ttk.Label(frame, text="你想完成什么？", font=("TkDefaultFont", 16, "bold")).grid(
+        ttk.Label(frame, text="安全工具箱", font=("TkDefaultFont", 18, "bold")).grid(
             row=0, column=0, sticky="w", pady=(0, 4)
         )
         ttk.Label(
             frame,
-            text="选择一个任务进入对应页面。每项说明了适用场景；执行前仍请核对来源、目标位置和密码。",
-            wraplength=760,
+            text="按你要完成的任务选择模块。卡片说明上手难度、适用场景和操作前准备；不熟悉时先读教程，再处理重要资料。",
+            wraplength=820,
             justify=tk.LEFT,
         ).grid(row=1, column=0, sticky="w", pady=(0, 14))
 
-        cards = ttk.Frame(frame)
-        cards.grid(row=2, column=0, sticky="new")
+        scroll_frame = ttk.Frame(frame)
+        scroll_frame.grid(row=2, column=0, sticky="nsew")
+        scroll_frame.columnconfigure(0, weight=1)
+        scroll_frame.rowconfigure(0, weight=1)
+        scroll_canvas = tk.Canvas(scroll_frame, highlightthickness=0, borderwidth=0)
+        scroll_canvas.grid(row=0, column=0, sticky="nsew")
+        scroll_bar = ttk.Scrollbar(scroll_frame, orient=tk.VERTICAL, command=scroll_canvas.yview)
+        scroll_bar.grid(row=0, column=1, sticky="ns")
+        scroll_canvas.configure(yscrollcommand=scroll_bar.set)
+
+        cards = ttk.Frame(scroll_canvas)
+        cards_window = scroll_canvas.create_window((0, 0), window=cards, anchor="nw")
         cards.columnconfigure(0, weight=1)
         cards.columnconfigure(1, weight=1)
+        cards.bind(
+            "<Configure>",
+            lambda _event: scroll_canvas.configure(scrollregion=scroll_canvas.bbox("all")),
+        )
+        scroll_canvas.bind(
+            "<Configure>",
+            lambda event: scroll_canvas.itemconfigure(cards_window, width=event.width),
+        )
 
-        for index, (title, description, actions) in enumerate(START_TASK_GROUPS):
-            card = ttk.LabelFrame(cards, text=title, padding=10)
+        modules = tuple(
+            module
+            for module in START_MODULES
+            if module.key != "hse2" or callable(getattr(self, "_open_hse2_experimental_gui", None))
+        )
+        for index, module in enumerate(modules):
+            card = ttk.LabelFrame(cards, text=module.title, padding=12)
             row, column = divmod(index, 2)
-            card.grid(row=row, column=column, sticky="nsew", padx=5, pady=5)
+            card.grid(row=row, column=column, sticky="nsew", padx=6, pady=6)
             card.columnconfigure(0, weight=1)
-            ttk.Label(card, text=description, wraplength=340, justify=tk.LEFT).grid(
-                row=0, column=0, sticky="w", pady=(0, 8)
+            thumbnail = tk.Canvas(card, width=350, height=96, highlightthickness=0, borderwidth=0)
+            thumbnail.grid(row=0, column=0, sticky="ew", pady=(0, 9))
+            draw_start_module_thumbnail(thumbnail, module.illustration)
+            ttk.Label(card, text=module.summary, wraplength=350, justify=tk.LEFT).grid(
+                row=1, column=0, sticky="w", pady=(0, 6)
+            )
+            ttk.Label(card, text=f"上手难度：{module.difficulty}", font=("TkDefaultFont", 9, "bold")).grid(
+                row=2, column=0, sticky="w", pady=(0, 2)
+            )
+            ttk.Label(card, text=f"适用范围：{module.audience}", wraplength=350, justify=tk.LEFT).grid(
+                row=3, column=0, sticky="w", pady=2
+            )
+            ttk.Label(card, text=f"建议准备：{module.prerequisites}", wraplength=350, justify=tk.LEFT).grid(
+                row=4, column=0, sticky="w", pady=2
+            )
+            ttk.Label(card, text=f"注意：{module.caution}", wraplength=350, justify=tk.LEFT).grid(
+                row=5, column=0, sticky="w", pady=(2, 8)
             )
             action_row = ttk.Frame(card)
-            action_row.grid(row=1, column=0, sticky="w")
-            for target, button_text in actions:
+            action_row.grid(row=6, column=0, sticky="w")
+            for target, button_text in module.actions:
                 ttk.Button(
                     action_row,
                     text=button_text,
                     command=lambda key=target: self._navigate_start_task(key),
                 ).pack(side=tk.LEFT, padx=(0, 6))
 
-        if callable(getattr(self, "_open_hse2_experimental_gui", None)):
-            row = (len(START_TASK_GROUPS) + 1) // 2
-            card = ttk.LabelFrame(cards, text="HSE2 归档与高级操作（实验功能）", padding=10)
-            card.grid(row=row, column=0, columnspan=2, sticky="ew", padx=5, pady=5)
-            card.columnconfigure(0, weight=1)
-            ttk.Label(
-                card,
-                text="管理 HSE2 归档、检查与恢复。v4/v5 等双视图功能仍属实验性，不代表可否认性或抗胁迫。",
-                wraplength=700,
-                justify=tk.LEFT,
-            ).grid(row=0, column=0, sticky="w", pady=(0, 8))
-            ttk.Button(
-                card,
-                text="打开 HSE2 工具",
-                command=self._open_hse2_experimental_gui,
-            ).grid(row=1, column=0, sticky="w")
+        def scroll_module_cards(event: tk.Event) -> str:
+            direction = -1 if event.delta > 0 else 1
+            scroll_canvas.yview_scroll(direction * max(1, abs(event.delta) // 120), "units")
+            return "break"
+
+        def bind_module_card_wheel(widget: tk.Widget) -> None:
+            widget.bind("<MouseWheel>", scroll_module_cards)
+            for child in widget.winfo_children():
+                bind_module_card_wheel(child)
+
+        bind_module_card_wheel(cards)
 
         notebook.select(frame)
 
@@ -1047,6 +1226,11 @@ class HighSecurityEncryptorApp(ttk.Frame):
             self._select_main_tab("移动存储加密")
         elif target == "help":
             self._select_main_tab("说明")
+        elif target == "hse2":
+            open_hse2 = getattr(self, "_open_hse2_experimental_gui", None)
+            if not callable(open_hse2):
+                raise LookupError("HSE2 工具未包含在当前图形界面中。")
+            open_hse2()
         else:
             raise ValueError(f"Unknown start task: {target}")
 

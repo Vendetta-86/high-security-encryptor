@@ -1,6 +1,6 @@
 # 用 DPAPI 保护单文件解锁材料（GUI + CLI）
 
-本练习先在独立 HSE2 GUI 中生成普通 keyfile 并用 Windows DPAPI 把它保护为 `.dpapi` blob，再使用随包主 CLI 让 HSE2 单文件配置通过 `dpapi` provider 加密和解密一个临时文本文件。独立 HSE2 实验页提供 DPAPI keyfile 保护操作，但没有单文件配置加解密入口；不要在该页寻找本练习的配置命令。它只适用于当前 Windows 用户，不等同于“创建 DPAPI 归档”。
+本练习先在主程序的 HSE2 工具窗口中生成普通 keyfile 并用 Windows DPAPI 把它保护为 `.dpapi` blob，再使用同一发行版 EXE 的 CLI 模式让 HSE2 单文件配置通过 `dpapi` provider 加密和解密一个临时文本文件。HSE2 工具窗口提供 DPAPI keyfile 保护操作，但没有单文件配置加解密入口；不要在该页寻找本练习的配置命令。它只适用于当前 Windows 用户，不等同于“创建 DPAPI 归档”。
 
 > 只使用可删除的练习文件。DPAPI blob 不能当作跨用户、跨设备备份；不要用唯一 keyfile 或重要资料练习。练习会保留原 keyfile，以便说明 DPAPI 保护操作不会替你删除明文源文件。
 
@@ -23,7 +23,7 @@ HSE2-DPAPI-keyfile-练习/
 
 ## 2. 生成 keyfile 并用 DPAPI 保护
 
-1. 打开独立 HSE2 GUI，选择“生成 keyfile”，把输出保存为 `原始keyfile\practice.key`，保留默认大小，不启用覆盖。
+1. 打开 `high-security-encryptor.exe` 的 HSE2 工具窗口，选择“生成 keyfile”，把输出保存为 `原始keyfile\practice.key`，保留默认大小，不启用覆盖。
 2. 用文件资源管理器把 `practice.key` 复制到 `原始keyfile备份\practice.key`。练习中先保留原件和副本。
 3. 在 GUI 选择“Windows DPAPI 保护 keyfile”。输入文件选择 `原始keyfile\practice.key`，输出文件填写新的 `DPAPI保护blob\practice.dpapi`。
 4. “DPAPI scope”选择 `current_user`。不要选择 `local_machine`；本练习只验证当前 Windows 用户范围。

@@ -1,4 +1,4 @@
-# 独立 HSE2 GUI：临时体验 Windows DPAPI 解锁
+# HSE2 工具窗口：临时体验 Windows DPAPI 解锁
 
 本练习创建一个只由 Windows DPAPI 解锁的普通 HSE2 v2 归档，并在当前 Windows 用户下校验和恢复。DPAPI 使用 Windows 当前用户保护解锁材料；更换 Windows 用户、设备或重装系统后可能无法打开归档。
 
@@ -10,7 +10,7 @@
 
 ## 2. 创建 DPAPI 归档
 
-1. 打开独立 HSE2 GUI，选择“创建 HSE2 归档”。
+1. 打开 `high-security-encryptor.exe` 的 HSE2 工具窗口，选择“创建 HSE2 归档”。
 2. “要加密的文件夹”选择 `HSE2-DPAPI-练习\待加密`；“输出文件”填写练习目录下的新文件 `练习.hse2`。
 3. 保留“容器格式版本”`2` 和“归档密码安全等级”默认值。
 4. 勾选“新建归档使用 Windows DPAPI”。本练习的“归档密码（可选）”“确认归档密码”、密码文件和 keyfile 都留空；这个创建操作不支持同时添加口令或 keyfile wrapper。

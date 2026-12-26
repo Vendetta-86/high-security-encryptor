@@ -1,4 +1,4 @@
-# 独立 HSE2 GUI：更换归档解锁方式
+# HSE2 工具窗口：更换归档解锁方式
 
 本练习把临时 v2 归档中的一个 keyfile wrapper 换成另一个 keyfile，并把结果写到新归档副本。旧 keyfile 会继续解锁原归档，但不应再解锁被替换 wrapper 的输出副本。
 
@@ -8,7 +8,7 @@
 
 先完成[HSE2 keyfile GUI 练习](hse2-keyfile-practice.md)，保留 `practice.hse2`、`practice.key` 和 keyfile 的可读备份。在练习目录另外创建 `替换keyfile`、`替换keyfile备份`、`更换后归档` 三个文件夹，并预留 `更换后归档\practice-rewrapped.hse2` 这个新文件名。
 
-1. 用独立 HSE2 GUI 的“列出 HSE2 wrapper”查看 `practice.hse2`。
+1. 用 `high-security-encryptor.exe` 的 HSE2 工具窗口“列出 HSE2 wrapper”查看 `practice.hse2`。
 2. 记下现有 wrapper 的准确 `id` 和数量。本练习沿用 keyfile 练习中只有一个 wrapper 的归档。
 3. 选择“生成 keyfile”，把新文件保存到 `替换keyfile\replacement.key`，保留默认大小；再复制到 `替换keyfile备份\replacement.key`。
 4. 确认两个新 keyfile 文件都存在且大小相同。不要把它们与 `.hse2` 归档放在同一文件夹。

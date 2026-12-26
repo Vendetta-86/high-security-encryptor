@@ -6,10 +6,11 @@
 
 ## 1. 选择命令行程序所在目录
 
-如果使用 Windows ZIP，先把 ZIP 解压到一个新文件夹，再在该文件夹根目录打开 PowerShell。该目录中应能看到 `high-security-encryptor.exe` 和 `high-security-encryptor-hse2-create.exe`。设置：
+如果使用 Windows ZIP，先把 ZIP 解压到一个新文件夹，再在该文件夹根目录打开 PowerShell。目录中只有一个程序文件 `high-security-encryptor.exe`；双击它进入 GUI，从 PowerShell 调用它运行 CLI 子命令。设置：
 
 ```powershell
 $HSE2Bin = $PWD.Path
+$HSE2Mode = "single-exe"
 ```
 
 如果使用源码，需要 Python 3.11 或更高版本。打开 PowerShell，将当前位置切换到项目根目录（能看到 `pyproject.toml` 的目录），运行：
@@ -18,6 +19,7 @@ $HSE2Bin = $PWD.Path
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
 $HSE2Bin = Join-Path $PWD ".venv\Scripts"
+$HSE2Mode = "source-install"
 ```
 
 源码方式会在项目目录创建 Python 虚拟环境并安装本地项目。无论哪种方式，都先确认 `$HSE2Bin` 是包含本项目命令行程序的目录；找不到程序时，先检查解压位置或当前目录，不要改用网上来历不明的可执行文件。Windows ZIP 的解压说明见 [Windows ZIP 说明](../windows_exe.md)。
@@ -27,13 +29,23 @@ $HSE2Bin = Join-Path $PWD ".venv\Scripts"
 仍在刚才设置 `$HSE2Bin` 的同一个 PowerShell 窗口中运行：
 
 ```powershell
-if (-not (Test-Path -LiteralPath (Join-Path $HSE2Bin "high-security-encryptor-hse2-create.exe"))) { throw "没有找到 HSE2 create 命令；请检查 `$HSE2Bin 路径" }
 $HSE2Main = Join-Path $HSE2Bin "high-security-encryptor.exe"
-$HSE2Create = Join-Path $HSE2Bin "high-security-encryptor-hse2-create.exe"
-$HSE2Validate = Join-Path $HSE2Bin "high-security-encryptor-hse2-archive-validate.exe"
-$HSE2Wrapper = Join-Path $HSE2Bin "high-security-encryptor-hse2-wrapper.exe"
-$HSE2Backup = Join-Path $HSE2Bin "high-security-encryptor-hse2-header-backup.exe"
-$HSE2Open = Join-Path $HSE2Bin "high-security-encryptor-hse2-open.exe"
+if (-not (Test-Path -LiteralPath $HSE2Main)) { throw "没有找到主程序；请检查 `$HSE2Bin 路径" }
+$HSE2HelperNames = @{
+    "hse2-create" = "high-security-encryptor-hse2-create.exe"
+    "hse2-open" = "high-security-encryptor-hse2-open.exe"
+    "hse2-archive-validate" = "high-security-encryptor-hse2-archive-validate.exe"
+    "hse2-wrapper" = "high-security-encryptor-hse2-wrapper.exe"
+    "hse2-header-backup" = "high-security-encryptor-hse2-header-backup.exe"
+}
+function Invoke-Hse2Helper {
+    param([string]$CommandName, [string[]]$Arguments)
+    if ($HSE2Mode -eq "single-exe") {
+        & $HSE2Main $CommandName @Arguments
+    } else {
+        & (Join-Path $HSE2Bin $HSE2HelperNames[$CommandName]) @Arguments
+    }
+}
 $HSE2Practice = Join-Path $env:TEMP ("HSE2-CLI-Practice-" + [guid]::NewGuid().ToString("N"))
 $HSE2Input = Join-Path $HSE2Practice "待加密"
 $HSE2Keys = Join-Path $HSE2Practice "keys"
@@ -55,7 +67,7 @@ $HSE2HeaderBackup = Join-Path $HSE2Backups "practice.hse2.header"
 & $HSE2Main generate-keyfile --output $HSE2Key --size 32
 if ($LASTEXITCODE -ne 0) { throw "keyfile 生成失败" }
 
-& $HSE2Create --root $HSE2Input --output $HSE2Archive --keyfile $HSE2Key --validate-after-create
+Invoke-Hse2Helper -CommandName "hse2-create" -Arguments @("--root", $HSE2Input, "--output", $HSE2Archive, "--keyfile", $HSE2Key, "--validate-after-create")
 if ($LASTEXITCODE -ne 0) { throw "归档创建或创建后校验失败" }
 ```
 
@@ -66,13 +78,13 @@ keyfile 是随机生成的二进制解锁材料。创建成功结果应显示 `f
 ## 4. 单独完整校验、检查 wrapper 并备份 header
 
 ```powershell
-& $HSE2Validate --input $HSE2Archive --keyfile $HSE2Key
+Invoke-Hse2Helper -CommandName "hse2-archive-validate" -Arguments @("--input", $HSE2Archive, "--keyfile", $HSE2Key)
 if ($LASTEXITCODE -ne 0) { throw "完整校验失败" }
 
-& $HSE2Wrapper list --input $HSE2Archive
+Invoke-Hse2Helper -CommandName "hse2-wrapper" -Arguments @("list", "--input", $HSE2Archive)
 if ($LASTEXITCODE -ne 0) { throw "wrapper 列表读取失败" }
 
-& $HSE2Backup export --input $HSE2Archive --output $HSE2HeaderBackup
+Invoke-Hse2Helper -CommandName "hse2-header-backup" -Arguments @("export", "--input", $HSE2Archive, "--output", $HSE2HeaderBackup)
 if ($LASTEXITCODE -ne 0) { throw "header backup 导出失败" }
 ```
 
@@ -81,7 +93,7 @@ if ($LASTEXITCODE -ne 0) { throw "header backup 导出失败" }
 ## 5. 校验后恢复并比较文件
 
 ```powershell
-& $HSE2Open --input $HSE2Archive --output-dir $HSE2Restored --keyfile $HSE2Key --validate-before-open
+Invoke-Hse2Helper -CommandName "hse2-open" -Arguments @("--input", $HSE2Archive, "--output-dir", $HSE2Restored, "--keyfile", $HSE2Key, "--validate-before-open")
 if ($LASTEXITCODE -ne 0) { throw "归档恢复失败" }
 
 $HSE2OriginalFile = Join-Path $HSE2Input "练习.txt"

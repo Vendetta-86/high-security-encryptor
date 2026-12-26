@@ -78,7 +78,7 @@ jobs:
           high-security-encryptor hse2 v5-compact --help
           high-security-encryptor hse2 v4-to-v5 --help
 
-      - name: Build CLI executable
+      - name: Build unified Windows application
         run: >
           python -m PyInstaller
           --clean
@@ -88,72 +88,24 @@ jobs:
           --name high-security-encryptor
           --paths src
           --distpath dist\hse-windows-x64
-          --workpath build\hse-pyinstaller
-          --specpath build\hse-spec
-          build_tools\pyinstaller_entry.py
-
-      - name: Build GUI executable
-        run: >
-          python -m PyInstaller
-          --clean
-          --noconfirm
-          --onefile
-          --windowed
-          --name high-security-encryptor-gui
-          --paths src
-          --distpath dist\hse-windows-x64
-          --workpath build\hse-gui-pyinstaller
-          --specpath build\hse-gui-spec
-          build_tools\pyinstaller_gui_entry.py
-
-      - name: Build HSE2 GUI executable
-        run: >
-          python -m PyInstaller
-          --clean
-          --noconfirm
-          --onefile
-          --windowed
-          --name high-security-encryptor-hse2-gui
-          --paths src
-          --distpath dist\hse-windows-x64
-          --workpath build\hse2-gui-pyinstaller
-          --specpath build\hse2-gui-spec
-          build_tools\pyinstaller_hse2_gui_entry.py
-
-      - name: Build HSE2 helper CLI executables
-        shell: pwsh
-        run: |
-          $helpers = @(
-            @{ Name = "high-security-encryptor-hse2-create"; Entry = "build_tools\pyinstaller_hse2_create_entry.py"; Work = "build\hse2-create-pyinstaller"; Spec = "build\hse2-create-spec" },
-            @{ Name = "high-security-encryptor-hse2-open"; Entry = "build_tools\pyinstaller_hse2_open_entry.py"; Work = "build\hse2-open-pyinstaller"; Spec = "build\hse2-open-spec" },
-            @{ Name = "high-security-encryptor-hse2-header-backup"; Entry = "build_tools\pyinstaller_hse2_header_backup_entry.py"; Work = "build\hse2-header-backup-pyinstaller"; Spec = "build\hse2-header-backup-spec" },
-            @{ Name = "high-security-encryptor-hse2-inspect"; Entry = "build_tools\pyinstaller_hse2_inspect_entry.py"; Work = "build\hse2-inspect-pyinstaller"; Spec = "build\hse2-inspect-spec" },
-            @{ Name = "high-security-encryptor-hse2-archive-validate"; Entry = "build_tools\pyinstaller_hse2_archive_validate_entry.py"; Work = "build\hse2-archive-validate-pyinstaller"; Spec = "build\hse2-archive-validate-spec" },
-            @{ Name = "high-security-encryptor-hse2-wrapper"; Entry = "build_tools\pyinstaller_hse2_wrapper_entry.py"; Work = "build\hse2-wrapper-pyinstaller"; Spec = "build\hse2-wrapper-spec" },
-            @{ Name = "high-security-encryptor-hse2-access"; Entry = "build_tools\pyinstaller_hse2_access_entry.py"; Work = "build\hse2-access-pyinstaller"; Spec = "build\hse2-access-spec" }
-          )
-          foreach ($helper in $helpers) {
-            python -m PyInstaller `
-              --clean `
-              --noconfirm `
-              --onefile `
-              --console `
-              --name $helper.Name `
-              --paths src `
-              --distpath dist\hse-windows-x64 `
-              --workpath $helper.Work `
-              --specpath $helper.Spec `
-              $helper.Entry
-          }
+          --workpath build\hse-unified-pyinstaller
+          --specpath build\hse-unified-spec
+          build_tools\pyinstaller_unified_entry.py
 
       - name: Smoke test executable
         shell: pwsh
         run: |
-          dist\hse-windows-x64\high-security-encryptor.exe --help
-          dist\hse-windows-x64\high-security-encryptor.exe validate-config --kind encrypt --config examples\hardened_encrypt.json --report
-          dist\hse-windows-x64\high-security-encryptor-gui.exe --smoke-test
-          dist\hse-windows-x64\high-security-encryptor-hse2-gui.exe --smoke-test
           $exe = "dist\hse-windows-x64\high-security-encryptor.exe"
+          & $exe --help
+          & $exe --smoke-test
+          & $exe validate-config --kind encrypt --config examples\hardened_encrypt.json --report
+          & $exe hse2-create --help
+          & $exe hse2-open --help
+          & $exe hse2-header-backup --help
+          & $exe hse2-inspect --help
+          & $exe hse2-archive-validate --help
+          & $exe hse2-wrapper --help
+          & $exe hse2-access --help
           $smokeRoot = Join-Path $env:RUNNER_TEMP ("hse2-v4-smoke-" + [guid]::NewGuid())
           New-Item -ItemType Directory -Path $smokeRoot | Out-Null
           $primary = Join-Path $smokeRoot "primary.txt"
@@ -188,28 +140,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Packaged v4 peer-open smoke failed" }
           if ((Get-FileHash (Join-Path $peerOutput "secondary.txt")).Hash -ne (Get-FileHash $secondary).Hash) { throw "Packaged v4 peer view changed" }
           & build_tools\windows_v5_package_smoke.ps1 -ExecutablePath $exe -TempRoot $env:RUNNER_TEMP
-          $expected = @(
-            "high-security-encryptor-hse2-gui.exe",
-            "high-security-encryptor-hse2-create.exe",
-            "high-security-encryptor-hse2-open.exe",
-            "high-security-encryptor-hse2-header-backup.exe",
-            "high-security-encryptor-hse2-inspect.exe",
-            "high-security-encryptor-hse2-archive-validate.exe",
-            "high-security-encryptor-hse2-wrapper.exe",
-            "high-security-encryptor-hse2-access.exe"
-          )
-          foreach ($name in $expected) {
-            if (-not (Test-Path "dist\hse-windows-x64\$name")) {
-              throw "$name was not built"
-            }
+          $executables = @(Get-ChildItem -LiteralPath "dist\hse-windows-x64" -Filter "*.exe" -File)
+          if ($executables.Count -ne 1 -or $executables[0].Name -ne "high-security-encryptor.exe") {
+            throw "Expected exactly one packaged executable, found $($executables.Count)."
           }
-          dist\hse-windows-x64\high-security-encryptor-hse2-create.exe --help
-          dist\hse-windows-x64\high-security-encryptor-hse2-open.exe --help
-          dist\hse-windows-x64\high-security-encryptor-hse2-header-backup.exe --help
-          dist\hse-windows-x64\high-security-encryptor-hse2-inspect.exe --help
-          dist\hse-windows-x64\high-security-encryptor-hse2-archive-validate.exe --help
-          dist\hse-windows-x64\high-security-encryptor-hse2-wrapper.exe --help
-          dist\hse-windows-x64\high-security-encryptor-hse2-access.exe --help
 
       - name: Package executable
         id: package
@@ -224,15 +158,6 @@ jobs:
           New-Item -ItemType Directory -Path "$staging\docs" -Force | Out-Null
           New-Item -ItemType Directory -Path "$staging\examples" -Force | Out-Null
           Copy-Item "dist\hse-windows-x64\high-security-encryptor.exe" "$staging\high-security-encryptor.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-gui.exe" "$staging\high-security-encryptor-gui.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-gui.exe" "$staging\high-security-encryptor-hse2-gui.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-create.exe" "$staging\high-security-encryptor-hse2-create.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-open.exe" "$staging\high-security-encryptor-hse2-open.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-header-backup.exe" "$staging\high-security-encryptor-hse2-header-backup.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-inspect.exe" "$staging\high-security-encryptor-hse2-inspect.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-archive-validate.exe" "$staging\high-security-encryptor-hse2-archive-validate.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-wrapper.exe" "$staging\high-security-encryptor-hse2-wrapper.exe"
-          Copy-Item "dist\hse-windows-x64\high-security-encryptor-hse2-access.exe" "$staging\high-security-encryptor-hse2-access.exe"
           Copy-Item "README.md" "$staging\README.md"
           Copy-Item "docs\release_beginner_readme_zh.txt" "$staging\新手必看.txt"
           Copy-Item "docs\windows_exe.md" "$staging\windows_exe.md"
@@ -269,6 +194,11 @@ jobs:
           test -s "dist/$ASSET_NAME"
           unzip -t "dist/$ASSET_NAME"
           entries="$(unzip -Z1 "dist/$ASSET_NAME")"
+          exe_entries="$(printf '%s\n' "$entries" | grep -E '\.exe$' || true)"
+          if [[ "$exe_entries" != "high-security-encryptor.exe" ]]; then
+            echo "Expected exactly one root executable in the release zip; found: $exe_entries" >&2
+            exit 1
+          fi
           for expected in \
             "docs/beginner/README.md" \
             "docs/beginner/glossary.md" \

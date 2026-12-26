@@ -1,4 +1,4 @@
-# 独立 HSE2 GUI：轮换单文件密文的 keyfile
+# HSE2 工具窗口：轮换单文件密文的 keyfile
 
 本练习把一个 HSE2 配置式加密生成的单文件密文从旧 keyfile 重新包装到新 keyfile，并输出一个新文件。它不会覆盖原密文或删除 keyfile。
 
@@ -10,7 +10,7 @@
 
 ## 2. 生成两把练习 keyfile
 
-1. 在独立 HSE2 GUI 选择“生成 keyfile”，分别保存到 `keys\old.key` 和 `keys\new.key`。
+1. 在 `high-security-encryptor.exe` 的 HSE2 工具窗口选择“生成 keyfile”，分别保存到 `keys\old.key` 和 `keys\new.key`。
 2. 每次都保留默认大小，确认不覆盖现有文件。
 3. 将两把 keyfile 各复制一份到练习目录之外的 `keyfile-备份` 文件夹，并确认备份副本大小与对应原件相同。练习结束前保留全部 keyfile。
 
@@ -33,7 +33,7 @@
 }
 ```
 
-2. 打开独立 HSE2 GUI，选择“加密配置”，在“配置文件”中选择 `encrypt.json` 并运行。确认出现 `原密文.hse2`。
+2. 打开 `high-security-encryptor.exe` 的 HSE2 工具窗口，选择“加密配置”，在“配置文件”中选择 `encrypt.json` 并运行。确认出现 `原密文.hse2`。
 3. 记住：本练习的输入由“加密配置”生成；不要用“创建 HSE2 归档”来代替这一步。
 
 ## 4. 创建轮换配置并运行
@@ -56,7 +56,7 @@
 ```
 
 1. 再次检查 `input` 指向原密文，`output` 使用一个尚不存在的新名称。不要让两者相同，也不要打开覆盖选项。
-2. 在独立 HSE2 GUI 选择“HSE2 keyfile 轮换”，选择 `rotate.json` 并运行。
+2. 在 `high-security-encryptor.exe` 的 HSE2 工具窗口选择“HSE2 keyfile 轮换”，选择 `rotate.json` 并运行。
 3. 成功摘要应显示 `total: 1`、`succeeded: 1`、`failed: 0`，且生成 `新密文.hse2`。
 
 ## 5. 用新 keyfile 恢复并确认旧文件仍可用
@@ -74,7 +74,7 @@
 }
 ```
 
-2. 在独立 HSE2 GUI 选择“解密配置”，选择 `decrypt.json` 并运行。
+2. 在 `high-security-encryptor.exe` 的 HSE2 工具窗口选择“解密配置”，选择 `decrypt.json` 并运行。
 3. 对比 `恢复.txt` 与 `原文.txt`，确认内容完全相同。
 4. 可再复制一份 `decrypt.json`，只把 wrapper 的 keyfile 路径改回 `old.key`，把输出改成新的空文件名，再运行。旧 keyfile 应能解锁未轮换的 `原密文.hse2`，不能作为新密文的解锁材料。
 5. 确认原密文、新密文、两把 keyfile 和两份备份仍在。只有完成了新副本解锁验证之后，才可在真实工作流中考虑归档旧材料；本练习不删除任何文件。

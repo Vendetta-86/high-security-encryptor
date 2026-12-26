@@ -5,7 +5,7 @@
 第一次使用 High Security Encryptor：
 
 1. 单个文件或文件夹加密：
-   双击 high-security-encryptor-gui.exe，使用“一键加密”。
+   双击 high-security-encryptor.exe，在“安全工具箱”选择“快速加密与恢复”。
    这种方式不需要手写 JSON 配置。
 
 2. 批量或高级加密：

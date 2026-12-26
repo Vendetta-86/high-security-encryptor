@@ -15,6 +15,7 @@ from high_security_encryptor.gui import (
     QUICK_ACTION_LABELS,
     REPORT_FORMAT_LABELS,
     SECURITY_MODE_LABELS,
+    START_MODULES,
     START_TASK_GROUPS,
     build_removable_action_summary,
     build_file_decryption_config_payload,
@@ -498,7 +499,24 @@ class GuiTests(unittest.TestCase):
                 "help",
             }.issubset(targets)
         )
-        self.assertIn("开始页提供", HELP_TEXT)
+        self.assertIn("开始页以卡片展示", HELP_TEXT)
+
+    def test_start_module_catalog_has_user_guidance_and_valid_actions(self) -> None:
+        self.assertEqual(len(START_MODULES), 6)
+        for module in START_MODULES:
+            self.assertTrue(module.title)
+            self.assertTrue(module.summary)
+            self.assertTrue(module.difficulty)
+            self.assertTrue(module.audience)
+            self.assertTrue(module.prerequisites)
+            self.assertTrue(module.caution)
+            self.assertTrue(module.actions)
+            self.assertTrue(all(target and label for target, label in module.actions))
+
+    def test_start_page_routes_hse2_card_to_embedded_tool(self) -> None:
+        app = SimpleNamespace(_open_hse2_experimental_gui=Mock())
+        HighSecurityEncryptorApp._navigate_start_task(app, "hse2")
+        app._open_hse2_experimental_gui.assert_called_once_with()
 
     def test_start_page_routes_single_file_tasks_to_the_expected_action(self) -> None:
         notebook = Mock()

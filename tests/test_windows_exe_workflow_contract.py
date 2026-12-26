@@ -6,20 +6,19 @@ import unittest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 HELPER_NAME = "high-security-encryptor-hse2-archive-validate"
-ENTRY_SCRIPT = "pyinstaller_hse2_archive_validate_entry.py"
 
 
 class WindowsExeWorkflowContractTests(unittest.TestCase):
-    def test_archive_validation_helper_is_built_smoke_tested_and_packaged(self) -> None:
+    def test_archive_validation_helper_alias_is_smoke_tested_in_the_single_executable(self) -> None:
         workflow = (REPO_ROOT / ".github" / "workflows" / "windows-exe.yml").read_text(encoding="utf-8")
         documentation = (REPO_ROOT / "docs" / "windows_exe.md").read_text(encoding="utf-8")
         pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-        entry = REPO_ROOT / "build_tools" / ENTRY_SCRIPT
+        unified_entry = (REPO_ROOT / "src" / "high_security_encryptor" / "unified_entry.py").read_text(encoding="utf-8")
 
-        self.assertTrue(entry.is_file())
-        self.assertIn(ENTRY_SCRIPT, workflow)
-        self.assertGreaterEqual(workflow.count(HELPER_NAME), 3)
-        self.assertGreaterEqual(documentation.count(HELPER_NAME), 4)
+        self.assertIn('"hse2-archive-validate": hse2_archive_validate_main', unified_entry)
+        self.assertIn('& $exe hse2-archive-validate --help', workflow)
+        self.assertIn('"high-security-encryptor.exe"', workflow)
+        self.assertIn('hse2-archive-validate --help', documentation)
         self.assertIn(f"{HELPER_NAME} =", pyproject)
 
     def test_release_upload_requires_explicit_dispatch_on_matching_tag(self) -> None:
@@ -72,13 +71,14 @@ class WindowsExeWorkflowContractTests(unittest.TestCase):
             with self.subTest(action=action):
                 self.assertIn(action, workflows)
 
-    def test_release_smokes_v4_cli_and_hse2_gui_without_publishing(self) -> None:
+    def test_release_smokes_unified_gui_cli_and_v4_workflows_without_publishing(self) -> None:
         workflow = (REPO_ROOT / ".github" / "workflows" / "windows-exe.yml").read_text(encoding="utf-8")
         build_job = workflow.split("\n  publish:\n", maxsplit=1)[0]
 
         for command in ("v4-create", "v4-open", "v4-replace"):
             self.assertIn(f"hse2 {command} --help", build_job)
-        self.assertIn("high-security-encryptor-hse2-gui.exe --smoke-test", build_job)
+        self.assertIn("& $exe --smoke-test", build_job)
+        self.assertIn("exactly one packaged executable", build_job)
         self.assertIn("Packaged v4-create smoke failed", build_job)
         self.assertIn("Packaged v4-replace smoke failed", build_job)
         self.assertIn("secondary-restored", build_job)

@@ -7,7 +7,7 @@ High Security Encryptor is a local file-encryption tool for high-value data work
 ```bash
 python -m pip install -e .
 high-security-encryptor --help
-high-security-encryptor-hse2-gui
+high-security-encryptor-gui
 ```
 
 Python 3.11 or newer is required.
@@ -21,16 +21,17 @@ the `high-security-encryptor-<tag>-windows-x64.zip` asset, extract it, and run:
 
 ```powershell
 .\high-security-encryptor.exe --help
-.\high-security-encryptor-gui.exe
-.\high-security-encryptor-hse2-gui.exe
+.\high-security-encryptor.exe
 ```
 
-Double-clicking the executable shows help and keeps the console open on Windows.
-Double-clicking `high-security-encryptor-gui.exe` opens the Chinese GUI for config validation,
-batch encryption, batch decryption, removable-storage BitLocker management,
-and example config generation. `high-security-encryptor-hse2-gui.exe` opens the
-standalone experimental HSE2 GUI for explicit HSE2 config workflows, keyfile
-operations, and Windows DPAPI protection.
+The ZIP contains one executable. Double-clicking it opens a Chinese module
+catalog with large illustrated cards for quick encryption/recovery, batch work,
+HSE2 archives, removable storage, configuration and learning, and command-line
+workflows. Each card describes its difficulty, intended use, prerequisites, and
+important cautions. CLI commands remain available from PowerShell; for example,
+`high-security-encryptor.exe hse2-create --help` opens the HSE2 create command
+help, while `high-security-encryptor.exe hse2 v4-create --help` shows the
+versioned archive command help.
 
 ## Run Tests
 

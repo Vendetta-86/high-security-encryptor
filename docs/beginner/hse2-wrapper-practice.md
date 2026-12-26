@@ -1,4 +1,4 @@
-# 独立 HSE2 GUI：查看、添加和移除解锁方式
+# HSE2 工具窗口：查看、添加和移除解锁方式
 
 本练习在一个可删除的 v2 样例归档上查看 wrapper、添加备用 keyfile，并在新副本上移除原 keyfile。每次修改都会写到新归档；原归档保留作回退。
 
@@ -8,7 +8,7 @@
 
 先完成[HSE2 keyfile GUI 练习](hse2-keyfile-practice.md)，保留其中的 `practice.hse2` 和 `practice.key`。在同一个练习目录新建 `新keyfile`、`新keyfile备份` 和 `修改后归档` 三个文件夹；在 `修改后归档` 中预留 `practice-with-backup.hse2` 和 `practice-backup-only.hse2` 两个新文件名。
 
-在独立 HSE2 GUI 选择“生成 keyfile”，把输出写到 `新keyfile\backup.key`，保留默认大小。随后用文件资源管理器复制一份到 `新keyfile备份\backup.key`。不要把 keyfile 和归档放在同一个文件夹，也不要打开或编辑 keyfile 内容。
+在 `high-security-encryptor.exe` 的 HSE2 工具窗口选择“生成 keyfile”，把输出写到 `新keyfile\backup.key`，保留默认大小。随后用文件资源管理器复制一份到 `新keyfile备份\backup.key`。不要把 keyfile 和归档放在同一个文件夹，也不要打开或编辑 keyfile 内容。
 
 ## 2. 查看当前解锁方式
 
