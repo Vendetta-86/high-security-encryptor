@@ -90,7 +90,7 @@ Install development dependencies and run checks as described in **Development an
 - [操作建议 / Operational guidance](docs/operations.md)
 - [HSE2 CLI 工作流 / HSE2 CLI workflows](docs/hse2_cli_workflows.md)
 - [HSE2 威胁模型 / HSE2 threat model](docs/hse2_threat_model.md)
-- [版本发布记录 / Release notes](docs/releases/)
+- [版本发布记录 / Release notes](docs/releases/v1.0.0.md)
 
 ## 开发与验证 / Development and checks
 
