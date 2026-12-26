@@ -1,6 +1,8 @@
-# DPAPI local-machine scope：同机共享保护练习
+# DPAPI local-machine scope：风险与范围说明（实操暂缓）
 
-本练习用 Windows CLI 把一份虚构的 32 字节练习材料保护成 DPAPI blob，并确认输出标注的范围。它不创建真实凭据，也不改变其他用户或系统配置。
+> **状态：local-machine / 跨账户 / 跨设备 DPAPI 实操暂缓。** 本页当前仅作范围与风险说明；本次不执行其中的 `local_machine` 命令，也不测试其他 Windows 账户或设备。此页不是跨设备恢复教程。已完成的当前用户 DPAPI 教程见 [HSE2 DPAPI 练习](hse2-dpapi-practice.md) 和 [DPAPI keyfile 练习](hse2-dpapi-keyfile-practice.md)。
+
+原练习步骤使用虚构的 32 字节材料，描述 `local_machine` blob 的保护范围。因该 scope 会允许本机其他账户解密（前提是可读取 blob），操作步骤保留供以后恢复该范围时参考；当前不要执行。
 
 ## 先理解风险
 
